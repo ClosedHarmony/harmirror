@@ -7,7 +7,9 @@ import shlex
 source = Path(__file__).with_name("harmirror.py").resolve()
 destination = Path.home() / ".local/bin/harmirror"
 destination.parent.mkdir(parents=True, exist_ok=True)
-content = '#!/bin/sh\nexec python3 %s "$@"\n' % shlex.quote(str(source))
+venv_python = Path.home() / ".local/share/harmirror/venv/bin/python"
+python = shlex.quote(str(venv_python)) if venv_python.is_file() else "python3"
+content = '#!/bin/sh\nexec %s %s "$@"\n' % (python, shlex.quote(str(source)))
 if destination.exists() or destination.is_symlink():
     if destination.is_symlink() or "harmirror.py" not in destination.read_text():
         raise SystemExit("Refusing to overwrite an unrelated existing launcher")

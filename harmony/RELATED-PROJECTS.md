@@ -99,9 +99,10 @@ or change sleep/lock state merely to obtain screenshots.
    prototype supports command shells only: it cannot forward the video socket.
    Do not turn on system wireless debugging just to hide that limitation.
 
-Current `harmirror outer` must continue to fail explicitly until one of these
-backends has been implemented and validated. Neither a screenshot, an HDC shell,
-nor the existence of a native library proves live outer-host mirroring.
+Subsequent implementation added opt-in `harmirror outer` / `outer-sdk` with the
+local DevEco backend. Bounded capture and decoding were verified; see README.
+This does not implement HLink's HAP backend or independent HDC video forwarding.
+Neither an HDC shell nor the existence of a library alone proves mirroring.
 
 ## Reviewed upstream revisions
 

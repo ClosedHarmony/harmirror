@@ -132,7 +132,7 @@ def mirror(args, extra, config):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=["container", "doctor", "outer"])
+    parser.add_argument("mode", choices=["container", "doctor", "outer", "outer-sdk"])
     parser.add_argument("--hdc-target")
     parser.add_argument("--adb-target")
     parser.add_argument("--hdc")
@@ -142,10 +142,27 @@ def main(argv=None):
     parser.add_argument("--bridge-port", type=port)
     parser.add_argument("--start-relay", action="store_true", help="explicitly start the installed container relay (does not enable boot)")
     parser.add_argument("--enable-audio", action="store_true", help="opt into unverified container audio forwarding")
+    parser.add_argument("--sdk-jar", help="locally installed DevEco hosScrcpy archive; never bundled")
+    parser.add_argument("--sdk-entry", help="explicit native SDK variant")
+    parser.add_argument("--duration", type=int, default=10)
+    parser.add_argument("--scale", type=float, default=0.5)
+    parser.add_argument("--fps", type=int, default=30)
+    parser.add_argument("--record", help="outer-sdk raw .h264 output, never overwritten")
+    parser.add_argument("--play", action="store_true", help="outer-sdk view-only ffplay window")
     args, extra = parser.parse_known_args(argv)
-    if args.mode == "outer":
-        raise Failure("Outer HarmonyOS mirroring is not implemented: scrcpy server requires Android. Use container mode only.")
+    if args.mode in ("outer", "outer-sdk") and not args.record and not args.play:
+        raise Failure("Choose outer --play or outer --record FILE.h264 explicitly")
     config = load_config()
+    if args.mode in ("outer", "outer-sdk"):
+        if extra:
+            raise Failure("outer-sdk does not accept scrcpy pass-through flags")
+        from outer_sdk import capture, CaptureError
+        hdc = tool("hdc", args.hdc or config.get("hdc"), DEVECO_HDC)
+        target = choose_hdc(run([hdc, "list", "targets", "-v"]), args.hdc_target or config.get("hdc_target"))
+        try:
+            return capture(args, hdc, target)
+        except CaptureError as error:
+            raise Failure(str(error)) from error
     if args.mode == "doctor":
         if extra:
             raise Failure("Unexpected doctor arguments")
@@ -155,7 +172,7 @@ def main(argv=None):
             ("hdc", args.hdc or config.get("hdc"), DEVECO_HDC),
         ]:
             print(name + ": " + tool(name, configured, fallback))
-        print("container: supported through installed relay; outer: not implemented")
+        print("container: upstream scrcpy through installed relay; outer: view-only DevEco SDK backend (grpcio required)")
         return 0
     return mirror(args, extra, config)
 
@@ -165,5 +182,6 @@ if __name__ == "__main__":
         sys.exit(main())
     except (Failure, ValueError, OSError) as error:
         print("harmirror: " + str(error), file=sys.stderr)
-        print("If Android sleeps, open the Android app normally. Never thaw freezer cgroups to run scrcpy.", file=sys.stderr)
+        if len(sys.argv) > 1 and sys.argv[1] == "container":
+            print("If Android sleeps, open the Android app normally. Never thaw freezer cgroups to run scrcpy.", file=sys.stderr)
         sys.exit(1)

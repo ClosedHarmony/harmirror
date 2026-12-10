@@ -29,7 +29,7 @@ class Tests(unittest.TestCase):
             with self.assertRaises(module.Failure):
                 module.android_release(value)
 
-    def test_outer_never_launches_server(self):
+    def test_outer_requires_explicit_play_or_record(self):
         with self.assertRaises(module.Failure):
             module.main(["outer"])
 

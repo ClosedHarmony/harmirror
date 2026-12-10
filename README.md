@@ -7,8 +7,8 @@ their name contains `scrcpy`.**
 
 > **ClosedHarmony fork: harmirror.** For the HarmonyOS-aware HDC/Android-container
 > launcher, installation and verified scope, see [harmony/README.md](harmony/README.md).
-> Outer HarmonyOS mirroring is not implemented; the upstream Android server is
-> kept unchanged.
+> Includes an opt-in, view-only outer HarmonyOS SDK backend. The upstream Android
+> server is kept unchanged; local DevEco SDK components are not redistributed.
 
 <img src="app/data/scrcpy.svg" width="128" height="128" alt="scrcpy" align="right" />
 
