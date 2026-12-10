@@ -1,0 +1,169 @@
+#!/usr/bin/env python3
+"""Explicit HarmonyOS/Android-container selection for upstream scrcpy.
+
+No freezer writes, container restarts, key injection, or system debugging
+changes are performed. This launcher never substitutes a host shell for an
+Android device merely because an ADB connection succeeded.
+"""
+import argparse
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+
+CONFIG = Path.home() / ".config/harmirror/config.json"
+DEVECO_HDC = "/Applications/DevEco-Studio.app/Contents/sdk/default/openharmony/toolchains/hdc"
+SDK_ADB = Path.home() / "Library/Android/sdk/platform-tools/adb"
+
+
+class Failure(RuntimeError):
+    pass
+
+
+def load_config(path=CONFIG):
+    if not path.exists():
+        return {}
+    config = json.loads(path.read_text())
+    allowed = {"hdc", "adb", "scrcpy", "hdc_target", "adb_target", "adb_server_port", "bridge_port"}
+    if not isinstance(config, dict) or set(config) - allowed:
+        raise Failure("Unknown harmirror configuration fields")
+    return config
+
+
+def tool(name, configured, fallback):
+    path = configured or os.environ.get("HARMIRROR_" + name.upper()) or shutil.which(name)
+    if not path and Path(fallback).is_file():
+        path = str(fallback)
+    if not path or not os.access(path, os.X_OK):
+        raise Failure("Missing executable: " + name)
+    return str(path)
+
+
+def port(value):
+    value = int(value)
+    if not 1024 <= value <= 65535:
+        raise Failure("Ports must be between 1024 and 65535")
+    return value
+
+
+def run(command, timeout=20, env=None):
+    try:
+        result = subprocess.run(command, text=True, capture_output=True, timeout=timeout, env=env)
+    except subprocess.TimeoutExpired as error:
+        raise Failure("Command timed out; the Android container may be sleeping") from error
+    output = result.stdout + result.stderr
+    if result.returncode or "[Fail]" in output:
+        raise Failure(output.strip() or "Command failed: " + command[0])
+    return result.stdout
+
+
+def choose_hdc(output, requested=None):
+    devices = []
+    for line in output.splitlines():
+        fields = line.split()
+        if len(fields) >= 3 and fields[2] == "Connected":
+            devices.append((fields[0], fields[1]))
+    if requested:
+        if requested not in [key for key, _ in devices]:
+            raise Failure("Requested HDC target is not connected: " + requested)
+        return requested
+    usb = [key for key, kind in devices if kind == "USB"]
+    candidates = usb or [key for key, _ in devices]
+    if len(candidates) != 1:
+        raise Failure("Choose one connected device explicitly with --hdc-target")
+    return candidates[0]
+
+
+def android_release(output):
+    release = output.strip()
+    if not release or len(release) > 64 or any(c not in "0123456789.abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_-" for c in release):
+        raise Failure("Selected ADB endpoint is not a verified Android container; refusing scrcpy server startup")
+    return release
+
+
+def mirror(args, extra, config):
+    adb = tool("adb", args.adb or config.get("adb"), SDK_ADB)
+    scrcpy = tool("scrcpy", args.scrcpy or config.get("scrcpy"), "/opt/homebrew/bin/scrcpy")
+    server = port(args.adb_server_port or config.get("adb_server_port", 5041))
+    bridge = port(args.bridge_port or config.get("bridge_port", 5038))
+    target = args.adb_target or config.get("adb_target")
+    hdc = None
+    selected = None
+    owned_forward = False
+    try:
+        if not target:
+            hdc = tool("hdc", args.hdc or config.get("hdc"), DEVECO_HDC)
+            selected = choose_hdc(run([hdc, "list", "targets", "-v"]), args.hdc_target or config.get("hdc_target"))
+            if args.start_relay:
+                run([hdc, "-t", selected, "shell", "/data/local/harmony-services/bin/hsvc start container-adb"])
+            forward = "tcp:%d tcp:5556" % bridge
+            existing = run([hdc, "-t", selected, "fport", "ls"])
+            found = any(selected in line and forward in line for line in existing.splitlines())
+            if not found:
+                run([hdc, "-t", selected, "fport", "tcp:%d" % bridge, "tcp:5556"])
+                owned_forward = True
+            target = "127.0.0.1:%d" % bridge
+        if not isinstance(target, str) or not target or any(c.isspace() for c in target):
+            raise Failure("Invalid ADB endpoint")
+        run([adb, "-P", str(server), "connect", target])
+        release = android_release(run([adb, "-P", str(server), "-s", target, "shell", "getprop ro.build.version.release"]))
+        print("harmirror: Android %s container, ADB %s (server %d)" % (release, target, server), flush=True)
+        environment = os.environ.copy()
+        environment["ADB"] = adb
+        environment["ADB_SERVER_SOCKET"] = "tcp:localhost:%d" % server
+        command = [scrcpy, "-s", target]
+        if not args.enable_audio:
+            command.append("--no-audio")
+        if extra and extra[0] == "--":
+            extra = extra[1:]
+        # Endpoint selection belongs to this launcher, not pass-through flags.
+        if any(x in {"-s", "--serial", "-d", "--select-usb", "-e", "--select-tcpip", "--tcpip", "--otg"} or x.startswith(("--serial=", "--tcpip=")) for x in extra):
+            raise Failure("Pass device selection to harmirror, not scrcpy")
+        return subprocess.call(command + extra, env=environment)
+    finally:
+        if owned_forward:
+            try:
+                run([hdc, "-t", selected, "fport", "rm", "tcp:%d" % bridge, "tcp:5556"])
+            except Failure as error:
+                print("harmirror: forward cleanup failed: " + str(error), file=sys.stderr)
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("mode", choices=["container", "doctor", "outer"])
+    parser.add_argument("--hdc-target")
+    parser.add_argument("--adb-target")
+    parser.add_argument("--hdc")
+    parser.add_argument("--adb")
+    parser.add_argument("--scrcpy")
+    parser.add_argument("--adb-server-port", type=port)
+    parser.add_argument("--bridge-port", type=port)
+    parser.add_argument("--start-relay", action="store_true", help="explicitly start the installed container relay (does not enable boot)")
+    parser.add_argument("--enable-audio", action="store_true", help="opt into unverified container audio forwarding")
+    args, extra = parser.parse_known_args(argv)
+    if args.mode == "outer":
+        raise Failure("Outer HarmonyOS mirroring is not implemented: scrcpy server requires Android. Use container mode only.")
+    config = load_config()
+    if args.mode == "doctor":
+        if extra:
+            raise Failure("Unexpected doctor arguments")
+        for name, configured, fallback in [
+            ("adb", args.adb or config.get("adb"), SDK_ADB),
+            ("scrcpy", args.scrcpy or config.get("scrcpy"), "/opt/homebrew/bin/scrcpy"),
+            ("hdc", args.hdc or config.get("hdc"), DEVECO_HDC),
+        ]:
+            print(name + ": " + tool(name, configured, fallback))
+        print("container: supported through installed relay; outer: not implemented")
+        return 0
+    return mirror(args, extra, config)
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except (Failure, ValueError, OSError) as error:
+        print("harmirror: " + str(error), file=sys.stderr)
+        print("If Android sleeps, open the Android app normally. Never thaw freezer cgroups to run scrcpy.", file=sys.stderr)
+        sys.exit(1)

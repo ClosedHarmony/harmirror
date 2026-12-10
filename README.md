@@ -5,6 +5,11 @@ their name contains `scrcpy`.**
 
 # scrcpy (v5.0.1)
 
+> **ClosedHarmony fork: harmirror.** For the HarmonyOS-aware HDC/Android-container
+> launcher, installation and verified scope, see [harmony/README.md](harmony/README.md).
+> Outer HarmonyOS mirroring is not implemented; the upstream Android server is
+> kept unchanged.
+
 <img src="app/data/scrcpy.svg" width="128" height="128" alt="scrcpy" align="right" />
 
 _pronounced "**scr**een **c**o**py**"_
