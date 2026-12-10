@@ -155,10 +155,17 @@ def main(argv=None):
     parser.add_argument("--velocity", type=int, default=600)
     parser.add_argument("--key", choices=["Home", "Back", "Power"])
     parser.add_argument("--text", help="explicit text input; never reads the clipboard")
+    parser.add_argument("--protected-window-debug", action="store_true", help="experimental root, view-only, scoped privacy exemption")
+    parser.add_argument("--capture-app-pid", type=int)
+    parser.add_argument("--capture-window-id", type=int, action="append")
     args, extra = parser.parse_known_args(argv)
     if args.mode in ("outer", "outer-sdk") and not args.record and not args.play:
         raise Failure("Choose outer --play or outer --record FILE.h264 explicitly")
     config = load_config()
+    if args.mode != "control" and any(value is not None for value in (args.tap, args.swipe, args.key, args.text)):
+        raise Failure("Input requires a separate harmirror control command; the ffplay window is view-only")
+    if args.mode not in ("outer", "outer-sdk") and (args.protected_window_debug or args.capture_app_pid is not None or args.capture_window_id):
+        raise Failure("Protected-window options are supported only by outer SDK capture")
     if args.mode == "control":
         if extra:
             raise Failure("Unexpected control arguments")

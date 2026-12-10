@@ -150,6 +150,52 @@ This is command input, **not mouse/keyboard integration inside ffplay**. The
 video window remains view-only; no coordinates are inferred from a resized
 window and no automatic input is sent during capture.
 
+## Protected-window debugging (root engineering device only)
+
+An experimental, default-off mode requests the platform's **per-virtual-screen,
+per-window** privacy exemption. It is not Android FLAG_SECURE removal and does
+not modify app window flags, lockscreen authentication, SELinux, or a global
+privacy setting. The installed DevEco SDK passes `-appPid` and `-windowsId` to
+`DisplayManager::SetVirtualScreenSecurityExemption`.
+
+```sh
+# Metadata only; do not dump password fields or provide password screenshots.
+hdc -t USB_SERIAL shell 'hidumper -s WindowManagerService -a "-a"'
+
+harmirror outer --hdc-target USB_SERIAL --play --duration 180 \
+  --protected-window-debug --capture-app-pid PID --capture-window-id WINDOW_ID
+```
+
+Window IDs change after reboot or window recreation. Supply the owning PID and
+each desired window explicitly (at most 16). The launcher validates ownership
+against WindowManager metadata, requires a root USB setup endpoint, limits the
+session to 300 seconds, pins the tested SDK extension hash, and rejects recording.
+An optional separate video endpoint must be the authenticated althdc endpoint
+on the current NetBird interface. No wildcard/global exemption is offered.
+
+The user confirmed that this mode displayed previously invisible lockscreen
+content on the HarmonyOS 7 engineering phone. The test did not request or inject
+a PIN, and recording was disabled. This does not establish support
+for all password keyboards, private app windows, DRM surfaces, or retail devices.
+Privacy-mask mode 0/1 alone only chooses full-screen versus regional blacking;
+it is not an exemption.
+
+Exemptions live only in the capture virtual screen and disappear when that
+screen/daemon is destroyed. Cleanup stops only our own SDK daemon and removes
+our forwards/files. The SDK may itself log PID/window metadata; the launcher
+does not log image contents. Keep this opt-in feature confined to your own
+authorized engineering/debugging sessions.
+
+The ffplay window is still **not clickable remote control**. Use explicit
+`harmirror control` commands separately; GUI coordinate mapping and mouse input
+integration have not been implemented. Do not type a password into a terminal
+command or send one in chat for testing.
+
+Static screens need small probe sizes and must retain their initial IDR. The
+player uses `-probesize 32 -analyzeduration 0` and deliberately avoids FFmpeg's
+`nobuffer`, which previously discarded the only useful startup frame and showed
+only a Dock icon. The user confirmed an actual visible window after this change.
+
 ## Video over independent HDC
 
 With current `ClosedHarmony/althdc`, a hybrid setup avoids system HDC for the

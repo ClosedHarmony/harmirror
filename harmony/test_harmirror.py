@@ -33,6 +33,10 @@ class Tests(unittest.TestCase):
         with self.assertRaises(module.Failure):
             module.main(["outer"])
 
+    def test_view_window_does_not_accept_input_commands(self):
+        with self.assertRaises(module.Failure):
+            module.main(["outer", "--play", "--tap", "10", "20"])
+
     def test_ports_are_bounded(self):
         for value in [0, 80, 65536]:
             with self.assertRaises(module.Failure):

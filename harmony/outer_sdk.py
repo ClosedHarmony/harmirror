@@ -156,6 +156,11 @@ def available_port():
 
 
 def capture(args, hdc, target):
+    from protected_capture import options, check_window_owner, ProtectedCaptureError, SUPPORTED_EXTENSION_SHA256
+    try:
+        protected_options = options(args)
+    except ProtectedCaptureError as error:
+        raise CaptureError(str(error)) from error
     try:
         import grpc
     except ImportError as error:
@@ -184,6 +189,25 @@ def capture(args, hdc, target):
     extension_arg = Path(remote).name + "/" + library
     port = available_port()
     video_target = args.video_hdc_target or target
+    if protected_options:
+        listing = hdc_call(hdc, target, "list", "targets", "-v")
+        device_rows = [line.split() for line in listing.splitlines()]
+        if not any(len(row) >= 3 and row[0] == target and row[1] == "USB" and row[2] == "Connected" for row in device_rows):
+            raise CaptureError("Protected-window debug currently requires an authorized USB setup endpoint")
+        if hdc_call(hdc, target, "shell", "id -u").strip() != "0":
+            raise CaptureError("Protected-window debug requires the root engineering-device setup shell")
+        if video_target != target:
+            address = hdc_call(hdc, target, "shell", "ip -4 -o addr show dev wt0")
+            addresses = [word.split('/')[0] for word in address.split() if '/' in word and word[0].isdigit()]
+            if not any(video_target.startswith(ip + ":") for ip in addresses) or not any(
+                len(row) >= 4 and row[0] == video_target and row[2] == "Connected" and row[3] == "althdc-harmony-shell"
+                for row in device_rows):
+                raise CaptureError("Protected video must use USB or the authenticated althdc endpoint on the current NetBird interface")
+        metadata = hdc_call(hdc, target, "shell", 'hidumper -s WindowManagerService -a "-a"')
+        try:
+            check_window_owner(metadata, args.capture_app_pid, args.capture_window_id)
+        except ProtectedCaptureError as error:
+            raise CaptureError(str(error)) from error
     owns_forward = False
     owns_directory = False
     channel = None
@@ -203,6 +227,8 @@ def capture(args, hdc, target):
                     raise CaptureError("SDK extension exceeds size bound")
                 local.write_bytes(archive.read(entry))
             stats["extension_sha256"] = hashlib.sha256(local.read_bytes()).hexdigest()
+            if protected_options and stats["extension_sha256"] != SUPPORTED_EXTENSION_SHA256:
+                raise CaptureError("Protected-window parameters are not verified for this SDK extension; refusing unknown binary")
             hdc_call(hdc, target, "shell", "mkdir -m 700 " + shlex.quote(remote))
             owns_directory = True
             hdc_call(hdc, target, "file", "send", str(local), remote + "/" + library)
@@ -210,6 +236,8 @@ def capture(args, hdc, target):
             "cd %s && exec uitest start-daemon singleness --extension-name %s "
             "-scale %s -frameRate %d -bitRate 8000000 -p 5000 -iFrameInterval 2000"
         ) % (shlex.quote(remote), shlex.quote(extension_arg), args.scale, args.fps)
+        if protected_options:
+            command += " " + " ".join(shlex.quote(value) for value in protected_options)
         launch = "setsid /bin/sh -c %s >%s 2>&1 </dev/null &" % (
             shlex.quote(command), shlex.quote(remote + "/daemon.log"))
         hdc_call(hdc, target, "shell", launch)
@@ -227,7 +255,9 @@ def capture(args, hdc, target):
         hdc_call(hdc, video_target, "fport", "tcp:%d" % port, "localabstract:" + SOCKET_NAME)
         owns_forward = True
         if args.play:
-            player = subprocess.Popen([ffplay, "-loglevel", "warning", "-fflags", "nobuffer", "-flags", "low_delay",
+            # Static screens may send only one IDR and a few tiny frames. Do
+            # not discard the probe's IDR with nobuffer, or await megabytes.
+            player = subprocess.Popen([ffplay, "-loglevel", "warning", "-probesize", "32", "-analyzeduration", "0", "-flags", "low_delay",
                                        "-framedrop", "-vf", "scale=-2:900", "-window_title", "harmirror — outer HarmonyOS", "-f", "h264", "-i", "pipe:0"],
                                       stdin=subprocess.PIPE)
         channel = grpc.insecure_channel("127.0.0.1:%d" % port, options=[("grpc.max_receive_message_length", MAX_MESSAGE)])
@@ -238,9 +268,16 @@ def capture(args, hdc, target):
         method = channel.unary_stream("/ScrcpyService/onStart", request_serializer=lambda b: b, response_deserializer=lambda b: b)
         stream = method(b"", timeout=duration)
         print("harmirror: outer SDK capture, %ds; no input injection" % duration, flush=True)
+        if protected_options:
+            print("harmirror: requested a scoped virtual-screen exemption; effectiveness is experimental, recording disabled", flush=True)
         try:
             for message in stream:
                 data, pts, flags = decode_frame(message)
+                if protected_options and stats["frames"] == 0:
+                    for pid in pids:
+                        log = hdc_call(hdc, target, "shell", "hilog -x -P %d" % pid)
+                        if "set virtual screen skip privacy windows failed" in log:
+                            raise CaptureError("Platform rejected the requested privacy exemption")
                 stats["frames"] += 1
                 stats["bytes"] += len(data)
                 stats["configuration_frames"] += int(flags == 8)
