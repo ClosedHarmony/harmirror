@@ -84,4 +84,8 @@ capture and input injection APIs cannot be substituted with an outer HDC shell.
 `outer` fails explicitly; a native HarmonyOS screen-capture backend would be a
 separate implementation, not a protocol rename.
 
+See [RELATED-PROJECTS.md](RELATED-PROJECTS.md) for the source review of HdcMirror,
+HLink, uniscrcpy and other outer-host approaches, including the official DevEco
+hosScrcpy archive already available locally and its redistribution boundary.
+
 Run launcher tests with `python3 -m unittest discover -s harmony -p 'test_*.py'`.
