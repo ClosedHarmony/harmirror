@@ -183,6 +183,7 @@ def capture(args, hdc, target):
     # uitest resolves --extension-name relative to /data/local/tmp, not cwd.
     extension_arg = Path(remote).name + "/" + library
     port = available_port()
+    video_target = args.video_hdc_target or target
     owns_forward = False
     owns_directory = False
     channel = None
@@ -223,7 +224,7 @@ def capture(args, hdc, target):
             raise CaptureError("SDK daemon did not become ready: " + log[-4000:])
         if not pids or not verify_owner(hdc, target, pids):
             raise CaptureError("Capture socket appeared without a verified daemon owner")
-        hdc_call(hdc, target, "fport", "tcp:%d" % port, "localabstract:" + SOCKET_NAME)
+        hdc_call(hdc, video_target, "fport", "tcp:%d" % port, "localabstract:" + SOCKET_NAME)
         owns_forward = True
         if args.play:
             player = subprocess.Popen([ffplay, "-loglevel", "warning", "-fflags", "nobuffer", "-flags", "low_delay",
@@ -285,7 +286,7 @@ def capture(args, hdc, target):
                 print("Player cleanup failed:", error, flush=True)
         if owns_forward:
             try:
-                hdc_call(hdc, target, "fport", "rm", "tcp:%d" % port, "localabstract:" + SOCKET_NAME)
+                hdc_call(hdc, video_target, "fport", "rm", "tcp:%d" % port, "localabstract:" + SOCKET_NAME)
             except CaptureError as error:
                 print("Forward cleanup failed:", error, flush=True)
         if owns_directory:

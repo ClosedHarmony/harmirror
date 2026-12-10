@@ -83,8 +83,8 @@ not change platform sleep state, reboot Android, or stop unrelated services.
 
 `outer` / `outer-sdk` now uses the person's locally installed DevEco hosScrcpy
 extension, not Android scrcpy server. It requires the native system HDC path
-with `fport`; the current independent `althdc-hdc` command-shell prototype does
-not yet implement video-socket forwarding.
+with file transfer for SDK deployment. The latest independent `althdc-hdc`
+implements video-socket forwarding for the known SDK capture endpoint.
 
 Install gRPC in a private environment (Python 3.13 tested):
 
@@ -124,9 +124,49 @@ are requested parameters, not verified guarantees. ffplay scales the desktop
 view to 900 pixels high.
 
 No HAP was installed, input injected, security setting changed, or container
-freezer manipulated. Audio and outer-host control are not implemented. The
+freezer manipulated during the capture-only tests. Audio is not implemented. The
 SDK payload is proprietary/local and is excluded from Git and releases; retain
 and follow the SDK's own terms. Normal privacy/capture restrictions still apply.
+
+## Explicit outer-host input
+
+Separate commands use `uitest uiInput` through the selected HDC endpoint:
+
+```sh
+harmirror control --hdc-target NETBIRD_IP:9711 --key Home
+harmirror control --hdc-target NETBIRD_IP:9711 --tap 600 1200
+harmirror control --hdc-target NETBIRD_IP:9711 --swipe 600 2400 600 1300
+harmirror control --hdc-target NETBIRD_IP:9711 --text 'ordinary text'
+```
+
+Exactly one operation is required. Coordinates/velocity/text lengths are
+bounded; text is shell-quoted as one argument and the launcher does not print
+its contents or read the clipboard. HDC/uitest may have their own logs: do not
+use this prototype to type secrets. Home and a Settings-page swipe were verified
+over independent HDC, including a capture showing the scrolled page.
+Tap/text/Power code paths have unit tests but are not yet device-validated.
+
+This is command input, **not mouse/keyboard integration inside ffplay**. The
+video window remains view-only; no coordinates are inferred from a resized
+window and no automatic input is sent during capture.
+
+## Video over independent HDC
+
+With current `ClosedHarmony/althdc`, a hybrid setup avoids system HDC for the
+video stream:
+
+```sh
+hdc tconn NETBIRD_IP:9711
+harmirror outer --hdc-target USB_SERIAL --video-hdc-target NETBIRD_IP:9711 \
+  --play --duration 60
+```
+
+The USB target still performs SDK file deployment/launch/ownership checks; the
+NetBird HDC target carries the gRPC video data through the abstract capture
+socket. No system wireless debugging is enabled. The supervised 9711 backend
+was updated and verified with bounded playback and recording, and temporary
+test forwards/daemons were removed. Fully wireless SDK initialization and
+integrated mouse control are future work.
 
 See [RELATED-PROJECTS.md](RELATED-PROJECTS.md) for the source review of HdcMirror,
 HLink, uniscrcpy and other outer-host approaches, including the official DevEco

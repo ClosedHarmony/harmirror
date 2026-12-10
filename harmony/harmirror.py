@@ -132,7 +132,7 @@ def mirror(args, extra, config):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=["container", "doctor", "outer", "outer-sdk"])
+    parser.add_argument("mode", choices=["container", "doctor", "outer", "outer-sdk", "control"])
     parser.add_argument("--hdc-target")
     parser.add_argument("--adb-target")
     parser.add_argument("--hdc")
@@ -149,16 +149,37 @@ def main(argv=None):
     parser.add_argument("--fps", type=int, default=30)
     parser.add_argument("--record", help="outer-sdk raw .h264 output, never overwritten")
     parser.add_argument("--play", action="store_true", help="outer-sdk view-only ffplay window")
+    parser.add_argument("--video-hdc-target", help="optional separate connected HDC endpoint for video forwarding")
+    parser.add_argument("--tap", nargs=2, type=int, metavar=("X", "Y"))
+    parser.add_argument("--swipe", nargs=4, type=int, metavar=("X1", "Y1", "X2", "Y2"))
+    parser.add_argument("--velocity", type=int, default=600)
+    parser.add_argument("--key", choices=["Home", "Back", "Power"])
+    parser.add_argument("--text", help="explicit text input; never reads the clipboard")
     args, extra = parser.parse_known_args(argv)
     if args.mode in ("outer", "outer-sdk") and not args.record and not args.play:
         raise Failure("Choose outer --play or outer --record FILE.h264 explicitly")
     config = load_config()
+    if args.mode == "control":
+        if extra:
+            raise Failure("Unexpected control arguments")
+        from outer_control import control_command, ControlError
+        try:
+            command = control_command(args)
+        except ControlError as error:
+            raise Failure(str(error)) from error
+        hdc = tool("hdc", args.hdc or config.get("hdc"), DEVECO_HDC)
+        target = choose_hdc(run([hdc, "list", "targets", "-v"]), args.hdc_target or config.get("hdc_target"))
+        run([hdc, "-t", target, "shell", command], timeout=20)
+        print("harmirror: outer input command completed (content not logged)")
+        return 0
     if args.mode in ("outer", "outer-sdk"):
         if extra:
             raise Failure("outer-sdk does not accept scrcpy pass-through flags")
         from outer_sdk import capture, CaptureError
         hdc = tool("hdc", args.hdc or config.get("hdc"), DEVECO_HDC)
         target = choose_hdc(run([hdc, "list", "targets", "-v"]), args.hdc_target or config.get("hdc_target"))
+        if args.video_hdc_target:
+            args.video_hdc_target = choose_hdc(run([hdc, "list", "targets", "-v"]), args.video_hdc_target)
         try:
             return capture(args, hdc, target)
         except CaptureError as error:

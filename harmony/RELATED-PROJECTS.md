@@ -101,7 +101,9 @@ or change sleep/lock state merely to obtain screenshots.
 
 Subsequent implementation added opt-in `harmirror outer` / `outer-sdk` with the
 local DevEco backend. Bounded capture and decoding were verified; see README.
-This does not implement HLink's HAP backend or independent HDC video forwarding.
+This does not implement HLink's HAP backend. A later milestone added narrowly
+scoped independent HDC video forwarding and explicit uitest input commands;
+see README for its hybrid initialization/data-path boundary.
 Neither an HDC shell nor the existence of a library alone proves mirroring.
 
 ## Reviewed upstream revisions
