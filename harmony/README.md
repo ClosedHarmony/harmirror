@@ -1,5 +1,10 @@
 # harmirror
 
+**The default outer viewer is now interactive Qt.** See [GUI.md](GUI.md) for
+mouse/keyboard control, power/navigation, connection masks, screenshot/record
+and the lockscreen-debug switch. `--viewer ffplay` keeps the legacy view-only
+path described in older validation notes below.
+
 HarmonyOS-aware launcher for this scrcpy fork. The Android server and media
 protocol remain upstream scrcpy. The launcher distinguishes the Android
 container from the outer HarmonyOS ADB/HDC endpoints before deploying a server.
@@ -79,7 +84,7 @@ Not verified: audio, interactive mouse/key injection, long-term suspension,
 multiple virtual displays, and direct NetBird container ADB mirroring. Tests do
 not change platform sleep state, reboot Android, or stop unrelated services.
 
-## Outer HarmonyOS SDK backend (view-only)
+## Outer HarmonyOS SDK backend
 
 `outer` / `outer-sdk` now uses the person's locally installed DevEco hosScrcpy
 extension, not Android scrcpy server. It requires the native system HDC path
@@ -146,9 +151,8 @@ use this prototype to type secrets. Home and a Settings-page swipe were verified
 over independent HDC, including a capture showing the scrolled page.
 Tap/text/Power code paths have unit tests but are not yet device-validated.
 
-This is command input, **not mouse/keyboard integration inside ffplay**. The
-video window remains view-only; no coordinates are inferred from a resized
-window and no automatic input is sent during capture.
+These are standalone commands. Qt now integrates pointer/keyboard input as
+described in [GUI.md](GUI.md); ffplay remains view-only.
 
 ## Protected-window debugging (root engineering device only)
 
@@ -169,7 +173,7 @@ harmirror outer --hdc-target USB_SERIAL --play --duration 180 \
 Window IDs change after reboot or window recreation. Supply the owning PID and
 each desired window explicitly (at most 16). The launcher validates ownership
 against WindowManager metadata, requires a root USB setup endpoint, limits the
-session to 300 seconds, pins the tested SDK extension hash, and rejects recording.
+session to the selected windows, pins the tested SDK extension hash, and rejects recording.
 An optional separate video endpoint must be the authenticated althdc endpoint
 on the current NetBird interface. No wildcard/global exemption is offered.
 
@@ -186,10 +190,9 @@ our forwards/files. The SDK may itself log PID/window metadata; the launcher
 does not log image contents. Keep this opt-in feature confined to your own
 authorized engineering/debugging sessions.
 
-The ffplay window is still **not clickable remote control**. Use explicit
-`harmirror control` commands separately; GUI coordinate mapping and mouse input
-integration have not been implemented. Do not type a password into a terminal
-command or send one in chat for testing.
+The ffplay window is still **not clickable remote control**. Use the default
+Qt viewer for pointer input. Do not type a password into a terminal command or
+send one in chat for testing.
 
 Static screens need small probe sizes and must retain their initial IDR. The
 player uses `-probesize 32 -analyzeduration 0` and deliberately avoids FFmpeg's

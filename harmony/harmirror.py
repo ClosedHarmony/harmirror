@@ -12,6 +12,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+import ipaddress
 
 CONFIG = Path.home() / ".config/harmirror/config.json"
 DEVECO_HDC = "/Applications/DevEco-Studio.app/Contents/sdk/default/openharmony/toolchains/hdc"
@@ -74,6 +75,36 @@ def choose_hdc(output, requested=None):
     if len(candidates) != 1:
         raise Failure("Choose one connected device explicitly with --hdc-target")
     return candidates[0]
+
+
+def resolve_hdc(hdc, requested=None, gui=False):
+    output=run([hdc,"list","targets","-v"])
+    try:
+        return choose_hdc(output,requested)
+    except Failure:
+        if not requested:
+            raise
+        host,separator,number=requested.rpartition(":")
+        tcp=False
+        if separator and number.isdigit() and 0<int(number)<=65535:
+            try:
+                ipaddress.IPv4Address(host)
+                tcp=True
+            except ValueError:
+                pass
+        if tcp:
+            try:
+                # Reconnect only the explicitly supplied IP:port, never scan
+                # a subnet or toggle device wireless-debugging settings.
+                run([hdc,"tconn",requested],timeout=15)
+                return choose_hdc(run([hdc,"list","targets","-v"]),requested)
+            except Failure:
+                pass
+        if gui:
+            # Show a disconnected GUI instead of silently exiting before a
+            # window appears. The capture worker still fails closed on HDC.
+            return requested
+        raise Failure("Requested HDC endpoint is not connected: "+requested)
 
 
 def android_release(output):
@@ -144,7 +175,7 @@ def main(argv=None):
     parser.add_argument("--enable-audio", action="store_true", help="opt into unverified container audio forwarding")
     parser.add_argument("--sdk-jar", help="locally installed DevEco hosScrcpy archive; never bundled")
     parser.add_argument("--sdk-entry", help="explicit native SDK variant")
-    parser.add_argument("--duration", type=int, default=10)
+    parser.add_argument("--duration", type=int, default=0, help="optional session seconds; 0 means no time limit (default)")
     parser.add_argument("--scale", type=float, default=0.5)
     parser.add_argument("--fps", type=int, default=30)
     parser.add_argument("--record", help="outer-sdk raw .h264 output, never overwritten")
@@ -158,9 +189,11 @@ def main(argv=None):
     parser.add_argument("--protected-window-debug", action="store_true", help="experimental root, view-only, scoped privacy exemption")
     parser.add_argument("--capture-app-pid", type=int)
     parser.add_argument("--capture-window-id", type=int, action="append")
+    parser.add_argument("--viewer", choices=["qt", "ffplay"], default="qt", help="interactive Qt (default) or legacy view-only ffplay")
+    parser.add_argument("--view-only", action="store_true", help="disable all input in the Qt window")
     args, extra = parser.parse_known_args(argv)
     if args.mode in ("outer", "outer-sdk") and not args.record and not args.play:
-        raise Failure("Choose outer --play or outer --record FILE.h264 explicitly")
+        args.play = True
     config = load_config()
     if args.mode != "control" and any(value is not None for value in (args.tap, args.swipe, args.key, args.text)):
         raise Failure("Input requires a separate harmirror control command; the ffplay window is view-only")
@@ -175,7 +208,7 @@ def main(argv=None):
         except ControlError as error:
             raise Failure(str(error)) from error
         hdc = tool("hdc", args.hdc or config.get("hdc"), DEVECO_HDC)
-        target = choose_hdc(run([hdc, "list", "targets", "-v"]), args.hdc_target or config.get("hdc_target"))
+        target = resolve_hdc(hdc,args.hdc_target or config.get("hdc_target"))
         run([hdc, "-t", target, "shell", command], timeout=20)
         print("harmirror: outer input command completed (content not logged)")
         return 0
@@ -184,10 +217,19 @@ def main(argv=None):
             raise Failure("outer-sdk does not accept scrcpy pass-through flags")
         from outer_sdk import capture, CaptureError
         hdc = tool("hdc", args.hdc or config.get("hdc"), DEVECO_HDC)
-        target = choose_hdc(run([hdc, "list", "targets", "-v"]), args.hdc_target or config.get("hdc_target"))
+        target = resolve_hdc(hdc,args.hdc_target or config.get("hdc_target"),gui=args.play and args.viewer=="qt")
         if args.video_hdc_target:
-            args.video_hdc_target = choose_hdc(run([hdc, "list", "targets", "-v"]), args.video_hdc_target)
+            args.video_hdc_target = resolve_hdc(hdc,args.video_hdc_target,gui=args.play and args.viewer=="qt")
         try:
+            if args.play and args.viewer == "qt":
+                from gui import launch
+                while True:
+                    target=resolve_hdc(hdc,args.hdc_target or config.get("hdc_target"),gui=True)
+                    if args.video_hdc_target:
+                        args.video_hdc_target=resolve_hdc(hdc,args.video_hdc_target,gui=True)
+                    result = launch(args, hdc, target)
+                    if result != 77:
+                        return result
             return capture(args, hdc, target)
         except CaptureError as error:
             raise Failure(str(error)) from error
@@ -200,7 +242,7 @@ def main(argv=None):
             ("hdc", args.hdc or config.get("hdc"), DEVECO_HDC),
         ]:
             print(name + ": " + tool(name, configured, fallback))
-        print("container: upstream scrcpy through installed relay; outer: view-only DevEco SDK backend (grpcio required)")
+        print("container: upstream scrcpy through installed relay; outer: interactive Qt + local DevEco SDK (GUI requirements needed)")
         return 0
     return mirror(args, extra, config)
 
@@ -208,7 +250,7 @@ def main(argv=None):
 if __name__ == "__main__":
     try:
         sys.exit(main())
-    except (Failure, ValueError, OSError) as error:
+    except (Failure, ValueError, OSError, RuntimeError, ImportError) as error:
         print("harmirror: " + str(error), file=sys.stderr)
         if len(sys.argv) > 1 and sys.argv[1] == "container":
             print("If Android sleeps, open the Android app normally. Never thaw freezer cgroups to run scrcpy.", file=sys.stderr)

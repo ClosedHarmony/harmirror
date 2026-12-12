@@ -14,6 +14,7 @@ import subprocess
 import tempfile
 import time
 import uuid
+import threading
 from zipfile import ZipFile
 
 SOCKET_NAME = "scrcpy_grpc_socket"
@@ -118,14 +119,14 @@ def extension_pids(output, library):
     return result
 
 
-def verify_owner(hdc, target, pids):
+def verify_owner(hdc, target, pids, socket_name=SOCKET_NAME):
     # /proc/net/unix inode must be open by one of our extension processes.
     # This prevents invoking onEnd on another client's capture service.
     listing = hdc_call(hdc, target, "shell", "cat /proc/net/unix")
     inodes = set()
     for line in listing.splitlines():
         parts = line.split()
-        if len(parts) >= 8 and parts[-1] in ("@" + SOCKET_NAME, SOCKET_NAME):
+        if len(parts) >= 8 and parts[-1] in ("@" + socket_name, socket_name):
             inodes.add(parts[6])
     if len(inodes) != 1:
         return False
@@ -169,19 +170,23 @@ def capture(args, hdc, target):
     if not jar.is_file():
         raise CaptureError("Local DevEco hosScrcpy JAR not found: " + str(jar))
     duration = args.duration
-    if not 1 <= duration <= 3600 or not 0.2 <= args.scale <= 1 or not 1 <= args.fps <= 60:
+    if duration < 0 or not 0.2 <= args.scale <= 1 or not 1 <= args.fps <= 60:
         raise CaptureError("Capture duration/scale/fps out of range")
     destination = Path(args.record).resolve() if args.record else None
     if destination is None and not args.play:
         raise CaptureError("Choose --record FILE.h264 or --play explicitly")
     if destination and destination.suffix.lower() not in (".h264", ".264"):
         raise CaptureError("outer-sdk records raw Annex-B H.264; use a .h264 suffix")
+    sink = getattr(args, "_gui_sink", None)
+    gui_control = getattr(args, "_gui_control", False)
     ffplay = shutil.which("ffplay") or "/opt/homebrew/bin/ffplay"
-    if args.play and not os.access(ffplay, os.X_OK):
+    if args.play and sink is None and not os.access(ffplay, os.X_OK):
         raise CaptureError("ffplay is required for outer-sdk --play")
     existing = hdc_call(hdc, target, "shell", "cat /proc/net/unix")
     if SOCKET_NAME in existing:
         raise CaptureError("A capture daemon already owns scrcpy_grpc_socket; close its session yourself")
+    if gui_control and "uitest_socket" in existing:
+        raise CaptureError("An existing SDK input session owns uitest_socket; close it before interactive use")
     token = uuid.uuid4().hex
     remote = "/data/local/tmp/harmirror_" + token
     library = "libharmirror_" + token + ".z.so"
@@ -209,12 +214,18 @@ def capture(args, hdc, target):
         except ProtectedCaptureError as error:
             raise CaptureError(str(error)) from error
     owns_forward = False
+    owns_control_forward = False
+    control_name = "uitest_socket"
+    control_port = available_port() if gui_control else None
+    stop_done = threading.Event()
     owns_directory = False
     channel = None
     stream = None
     output = None
     player = None
     pids = set()
+    input_pids = set()
+    input_extension_arg = Path(remote).name + "/agent.z.so"
     stats = {"frames": 0, "bytes": 0, "configuration_frames": 0, "keyframes": 0}
     try:
         if destination:
@@ -232,6 +243,17 @@ def capture(args, hdc, target):
             hdc_call(hdc, target, "shell", "mkdir -m 700 " + shlex.quote(remote))
             owns_directory = True
             hdc_call(hdc, target, "file", "send", str(local), remote + "/" + library)
+            if gui_control:
+                agent = Path(directory) / "agent.z.so"
+                with ZipFile(jar) as archive:
+                    try:
+                        agent_entry=archive.getinfo("uitest_agent_1.2.6.so")
+                    except KeyError as error:
+                        raise CaptureError("Local SDK archive has no supported uitest input agent") from error
+                    if agent_entry.file_size>64*1024*1024:
+                        raise CaptureError("SDK input agent exceeds size bound")
+                    agent.write_bytes(archive.read(agent_entry))
+                hdc_call(hdc, target, "file", "send", str(agent), remote + "/agent.z.so")
         command = (
             "cd %s && exec uitest start-daemon singleness --extension-name %s "
             "-scale %s -frameRate %d -bitRate 8000000 -p 5000 -iFrameInterval 2000"
@@ -243,6 +265,8 @@ def capture(args, hdc, target):
         hdc_call(hdc, target, "shell", launch)
         deadline = time.monotonic() + 20
         while time.monotonic() < deadline:
+            if sink and sink.stop.is_set():
+                return 0
             pids |= extension_pids(hdc_call(hdc, target, "shell", "ps -ef"), extension_arg)
             if SOCKET_NAME in hdc_call(hdc, target, "shell", "cat /proc/net/unix"):
                 break
@@ -254,7 +278,26 @@ def capture(args, hdc, target):
             raise CaptureError("Capture socket appeared without a verified daemon owner")
         hdc_call(hdc, video_target, "fport", "tcp:%d" % port, "localabstract:" + SOCKET_NAME)
         owns_forward = True
-        if args.play:
+        if gui_control:
+            input_command = "exec uitest start-daemon singleness --extension-name " + shlex.quote(input_extension_arg)
+            hdc_call(hdc, target, "shell", "setsid /bin/sh -c %s >%s 2>&1 </dev/null &" % (
+                shlex.quote(input_command), shlex.quote(remote + "/input.log")))
+            deadline = time.monotonic() + 20
+            while time.monotonic() < deadline:
+                if sink and sink.stop.is_set():
+                    return 0
+                input_pids |= extension_pids(hdc_call(hdc, target, "shell", "ps -ef"), input_extension_arg)
+                if control_name in hdc_call(hdc, target, "shell", "cat /proc/net/unix"):
+                    break
+                time.sleep(0.3)
+            else:
+                raise CaptureError("SDK input agent did not become ready")
+            if not input_pids or not verify_owner(hdc, target, input_pids, control_name):
+                raise CaptureError("SDK input socket has no verified owner")
+            hdc_call(hdc, video_target, "fport", "tcp:%d" % control_port, "localabstract:" + control_name)
+            owns_control_forward = True
+            sink.control_port(control_port)
+        if args.play and sink is None:
             # Static screens may send only one IDR and a few tiny frames. Do
             # not discard the probe's IDR with nobuffer, or await megabytes.
             player = subprocess.Popen([ffplay, "-loglevel", "warning", "-probesize", "32", "-analyzeduration", "0", "-flags", "low_delay",
@@ -266,8 +309,22 @@ def capture(args, hdc, target):
         except grpc.FutureTimeoutError as error:
             raise CaptureError("SDK gRPC channel did not become ready") from error
         method = channel.unary_stream("/ScrcpyService/onStart", request_serializer=lambda b: b, response_deserializer=lambda b: b)
-        stream = method(b"", timeout=duration)
-        print("harmirror: outer SDK capture, %ds; no input injection" % duration, flush=True)
+        if sink:
+            def request_idr():
+                try:
+                    channel.unary_unary("/ScrcpyService/onRequestIDRFrame",request_serializer=lambda b:b,response_deserializer=lambda b:b)(b"",timeout=3)
+                except Exception:
+                    sink.events.status.emit("关键帧请求失败，正在等待下一关键帧")
+            sink.request_idr = request_idr
+        stream = method(b"", timeout=duration or None)
+        if sink:
+            def cancel_on_stop():
+                while not stop_done.wait(0.1):
+                    if sink.stop.is_set():
+                        stream.cancel()
+                        return
+            threading.Thread(target=cancel_on_stop, daemon=True).start()
+        print("harmirror: outer SDK capture, %s; %s" % ("no time limit" if not duration else "%ds" % duration,"interactive input" if gui_control else "view-only"), flush=True)
         if protected_options:
             print("harmirror: requested a scoped virtual-screen exemption; effectiveness is experimental, recording disabled", flush=True)
         try:
@@ -284,6 +341,10 @@ def capture(args, hdc, target):
                 stats["keyframes"] += int(flags == 2)
                 if output:
                     output.write(data)
+                if sink:
+                    if sink.stop.is_set():
+                        break
+                    sink.feed(data, flags)
                 if player:
                     if player.poll() is not None:
                         break
@@ -292,11 +353,12 @@ def capture(args, hdc, target):
         except grpc.RpcError as error:
             if error.code() not in (grpc.StatusCode.DEADLINE_EXCEEDED, grpc.StatusCode.CANCELLED):
                 raise CaptureError("Capture RPC failed: " + error.code().name) from error
-        if not stats["frames"]:
+        if not stats["frames"] and not (sink and sink.stop.is_set()):
             raise CaptureError("No video frames received; SDK compatibility is not established")
         print(json.dumps(stats, indent=2), flush=True)
         return 0
     finally:
+        stop_done.set()
         if stream:
             stream.cancel()
         if channel:
@@ -326,6 +388,11 @@ def capture(args, hdc, target):
                 hdc_call(hdc, video_target, "fport", "rm", "tcp:%d" % port, "localabstract:" + SOCKET_NAME)
             except CaptureError as error:
                 print("Forward cleanup failed:", error, flush=True)
+        if owns_control_forward:
+            try:
+                hdc_call(hdc, video_target, "fport", "rm", "tcp:%d" % control_port, "localabstract:" + control_name)
+            except CaptureError as error:
+                print("Control forward cleanup failed:", error, flush=True)
         if owns_directory:
             try:
                 # Re-identify by our unique extension argument. Never kill all
@@ -333,7 +400,11 @@ def capture(args, hdc, target):
                 current = extension_pids(hdc_call(hdc, target, "shell", "ps -ef"), extension_arg)
                 for pid in current:
                     hdc_call(hdc, target, "shell", "kill -9 %d" % pid)
-                hdc_call(hdc, target, "shell", "rm -f %s %s; rmdir %s" % (
-                    shlex.quote(remote + "/" + library), shlex.quote(remote + "/daemon.log"), shlex.quote(remote)))
+                input_current = extension_pids(hdc_call(hdc, target, "shell", "ps -ef"), input_extension_arg)
+                for pid in input_current:
+                    hdc_call(hdc, target, "shell", "kill -9 %d" % pid)
+                hdc_call(hdc, target, "shell", "rm -f %s %s %s %s; rmdir %s" % (
+                    shlex.quote(remote + "/" + library), shlex.quote(remote + "/daemon.log"), shlex.quote(remote + "/agent.z.so"),
+                    shlex.quote(remote + "/input.log"), shlex.quote(remote)))
             except (CaptureError, OSError) as error:
                 print("SDK daemon cleanup failed:", error, flush=True)

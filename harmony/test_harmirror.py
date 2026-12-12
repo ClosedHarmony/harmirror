@@ -2,6 +2,7 @@ import importlib.util
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 spec = importlib.util.spec_from_file_location("harmirror", Path(__file__).with_name("harmirror.py"))
 module = importlib.util.module_from_spec(spec)
@@ -9,6 +10,18 @@ spec.loader.exec_module(module)
 
 
 class Tests(unittest.TestCase):
+    def test_reconnect_only_requested_endpoint(self):
+        offline="100.99.1.2:9711 TCP Offline althdc hdc\n"
+        connected="100.99.1.2:9711 TCP Connected althdc hdc\n"
+        with patch.object(module,"run",side_effect=[offline,"Connect OK",connected]) as run:
+            self.assertEqual(module.resolve_hdc("hdc","100.99.1.2:9711"),"100.99.1.2:9711")
+            self.assertEqual(run.call_args_list[1].args[0],["hdc","tconn","100.99.1.2:9711"])
+
+    def test_offline_gui_still_opens(self):
+        with patch.object(module,"run",return_value="SERIAL USB Offline localhost hdc\n") as run:
+            self.assertEqual(module.resolve_hdc("hdc","SERIAL",gui=True),"SERIAL")
+            self.assertEqual(run.call_count,1)
+
     def test_prefers_native_usb(self):
         devices = "100.99.1.1:9711 TCP Connected althdc hdc\nSERIAL USB Connected localhost hdc\n"
         self.assertEqual(module.choose_hdc(devices), "SERIAL")
@@ -28,10 +41,6 @@ class Tests(unittest.TestCase):
         for value in ["", "getprop: inaccessible or not found", "HarmonyOS localhost kernel"]:
             with self.assertRaises(module.Failure):
                 module.android_release(value)
-
-    def test_outer_requires_explicit_play_or_record(self):
-        with self.assertRaises(module.Failure):
-            module.main(["outer"])
 
     def test_view_window_does_not_accept_input_commands(self):
         with self.assertRaises(module.Failure):

@@ -15,8 +15,6 @@ def options(args):
         return []
     if not args.play or args.record:
         raise ProtectedCaptureError("Protected-window debugging is view-only: require --play and do not use --record")
-    if not 1 <= args.duration <= 300:
-        raise ProtectedCaptureError("Protected-window debugging is limited to 300 seconds per session")
     pid = args.capture_app_pid
     windows = args.capture_window_id or []
     if pid is None or not 1 < pid <= 2147483647 or not 1 <= len(windows) <= 16:
@@ -41,3 +39,19 @@ def check_window_owner(output, pid, windows):
     present = window_pairs(output)
     if any((pid, window) not in present for window in windows):
         raise ProtectedCaptureError("Requested PID/window pair is not present in WindowManager metadata; refresh IDs")
+
+
+def lockscreen_scope(output):
+    """Choose only main-display SCB lockscreen windows after explicit opt-in."""
+    pairs = set()
+    for line in output.splitlines():
+        fields = line.split()
+        if len(fields) >= 5 and fields[0].startswith("SCBScreenLock") and fields[1] == "0" and fields[4] == "2110":
+            if fields[2].isdigit() and fields[3].isdigit():
+                pid, window = int(fields[2]), int(fields[3])
+                if 1 < pid <= 2147483647 and 0 < window <= 2147483647:
+                    pairs.add((pid, window))
+    owners = {pid for pid, window in pairs}
+    if len(owners) != 1 or not 1 <= len(pairs) <= 16:
+        raise ProtectedCaptureError("No unique main-display lockscreen scope; use explicit PID/window options")
+    return next(iter(owners)), sorted(window for pid, window in pairs)

@@ -10,3 +10,4 @@ local.properties
 /scrcpy-server
 __pycache__/
 /harmony/artifacts/
+/harmony/native/build/
