@@ -28,6 +28,22 @@ def entry(key, value):
 
 
 class Tests(unittest.TestCase):
+    def test_already_removed_forward_is_success(self):
+        error = module.CaptureError("[Fail]Remove forward ruler failed, ruler is not exist tcp:12345 localabstract:scrcpy_grpc_socket")
+        with patch.object(module, "hdc_call", side_effect=error):
+            module.remove_forward("hdc", "target", 12345, module.SOCKET_NAME)
+
+    def test_unrelated_cleanup_errors_are_not_suppressed(self):
+        for message in ["[Fail][E001005] Device not found or connected", "[Fail]Permission denied",
+                        "[Fail]Remove forward ruler failed, ruler is not exist tcp:99999 localabstract:scrcpy_grpc_socket"]:
+            with self.subTest(message=message), patch.object(module, "hdc_call", side_effect=module.CaptureError(message)):
+                with self.assertRaises(module.CaptureError):
+                    module.remove_forward("hdc", "target", 12345, module.SOCKET_NAME)
+
+    def test_device_disconnect_classification_is_specific(self):
+        self.assertTrue(module.disconnected_device(module.CaptureError("[Fail][E001005] Device not found or connected")))
+        self.assertFalse(module.disconnected_device(module.CaptureError("Permission denied")))
+
     def test_frame(self):
         data = b"\0\0\0\1\x67abc"
         message = entry("data", field(5, data)) + entry("len", field(1, len(data))) + entry("flags", field(1, 8))

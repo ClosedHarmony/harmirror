@@ -156,6 +156,24 @@ def available_port():
         return listener.getsockname()[1]
 
 
+def remove_forward(hdc, target, port, socket_name):
+    """An already-removed owned rule is success; other errors stay visible."""
+    local, remote = "tcp:%d" % port, "localabstract:" + socket_name
+    try:
+        hdc_call(hdc, target, "fport", "rm", local, remote)
+    except CaptureError as error:
+        expected = "[Fail]Remove forward ruler failed, ruler is not exist %s %s" % (local, remote)
+        if str(error).strip() != expected:
+            raise
+
+
+def disconnected_device(error):
+    return str(error).strip() in {
+        "[Fail][E001005] Device not found or connected",
+        "[Fail]No target available",
+    }
+
+
 def capture(args, hdc, target):
     from protected_capture import options, check_window_owner, ProtectedCaptureError, SUPPORTED_EXTENSION_SHA256
     try:
@@ -385,12 +403,12 @@ def capture(args, hdc, target):
                 print("Player cleanup failed:", error, flush=True)
         if owns_forward:
             try:
-                hdc_call(hdc, video_target, "fport", "rm", "tcp:%d" % port, "localabstract:" + SOCKET_NAME)
+                remove_forward(hdc, video_target, port, SOCKET_NAME)
             except CaptureError as error:
                 print("Forward cleanup failed:", error, flush=True)
         if owns_control_forward:
             try:
-                hdc_call(hdc, video_target, "fport", "rm", "tcp:%d" % control_port, "localabstract:" + control_name)
+                remove_forward(hdc, video_target, control_port, control_name)
             except CaptureError as error:
                 print("Control forward cleanup failed:", error, flush=True)
         if owns_directory:
@@ -407,4 +425,8 @@ def capture(args, hdc, target):
                     shlex.quote(remote + "/" + library), shlex.quote(remote + "/daemon.log"), shlex.quote(remote + "/agent.z.so"),
                     shlex.quote(remote + "/input.log"), shlex.quote(remote)))
             except (CaptureError, OSError) as error:
-                print("SDK daemon cleanup failed:", error, flush=True)
+                if disconnected_device(error):
+                    print("Device disconnected: SDK daemon cleanup could not be verified. "
+                          "Reconnect the device and inspect the session directory: " + remote, flush=True)
+                else:
+                    print("SDK daemon cleanup failed:", error, flush=True)

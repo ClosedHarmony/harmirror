@@ -64,6 +64,12 @@ Static screens legitimately send few/no new frames and are not declared
 disconnected just for being static. Transport failure, expiry and explicit
 disconnect cause the overlay.
 
+If HDC disconnects during cleanup, the tool cannot verify device-daemon removal
+and reports the exact session directory for inspection after reconnection. An
+owned forward already removed by HDC is treated as cleaned; permissions and
+other cleanup failures remain errors. A capture RPC `UNAVAILABLE` is still a
+disconnection, not a successful recording/session completion.
+
 ## Protected-window mode
 
 Click `启用锁屏调试` and confirm explicitly. The GUI selects only main-display
