@@ -10,7 +10,7 @@ import copy
 import av
 from PySide6.QtCore import Qt, Signal, QTimer, QObject
 from PySide6.QtGui import QImage, QPainter, QColor
-from PySide6.QtWidgets import QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QPushButton, QLabel, QInputDialog, QFileDialog, QMessageBox
+from PySide6.QtWidgets import QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QPushButton, QLabel, QInputDialog, QFileDialog, QMessageBox, QLineEdit, QDialog
 
 from gui_model import map_point, viewport, ascii_key, SessionState
 from sdk_input import Connection
@@ -317,6 +317,7 @@ def launch(args, hdc, target):
     # AppSelect/recent tasks=2720. 2210 is not the recent-task action here.
     action_buttons=[]
     power_buttons=[]
+    unlock_button = None
     for text, op, code in [("返回", 4, 2), ("主页", 4, 1), ("任务", 2, 2720), ("亮屏",7,1),("熄屏",7,2),("音量－", 2, 17), ("音量＋", 2, 16)]:
         button = QPushButton(text)
         button.setEnabled(not args.view_only)
@@ -386,6 +387,8 @@ def launch(args, hdc, target):
             button.setEnabled(state.power_enabled)
         text_button.setEnabled(state.text_enabled)
         paste.setEnabled(state.text_enabled)
+        if unlock_button is not None:
+            unlock_button.setEnabled(state.input_enabled)
         screenshot.setEnabled(state.media_enabled)
         record.setEnabled(state.media_enabled)
         if phase!="connected" and sink.recording:
@@ -461,6 +464,70 @@ def launch(args, hdc, target):
                 events.protected_scope.emit("无法确认锁屏窗口；没有启用豁免。")
         threading.Thread(target=discover_scope,daemon=True).start()
     privacy.clicked.connect(toggle_privacy)
+    unlock_bar = QHBoxLayout()
+    from unlock_controller import UnlockController
+    import keychain
+    def dump_layout():
+        output = hdc_call(hdc, target, "shell",
+                          "uitest dumpLayout -p /data/local/tmp/harmirror-layout.json >/dev/null 2>&1; cat /data/local/tmp/harmirror-layout.json; rm -f /data/local/tmp/harmirror-layout.json",
+                          timeout=15)
+        return output if output.strip().startswith("{") or output.strip().startswith("[") else ""
+    unlocker = UnlockController(events, control, dump_layout, lambda: state.input_enabled)
+    def unlock_state(message):
+        status.setText(message)
+    unlocker.unlock_events.finished.connect(unlock_state)
+    unlocker.unlock_events.status.connect(unlock_state)
+    unlock_button = QPushButton("解锁")
+    unlock_button.setToolTip("从 macOS 钥匙串读取密码并输入到手机锁屏")
+    unlock_button.clicked.connect(lambda: unlocker.start("manual"))
+    unlock_bar.addWidget(unlock_button)
+    auto_unlock = QPushButton("自动解锁：关")
+    auto_unlock.setCheckable(True)
+    def toggle_auto(checked):
+        unlocker.auto = checked
+        auto_unlock.setText("自动解锁：开" if checked else "自动解锁：关")
+        if checked and not unlocker.credential_stored():
+            auto_unlock.setChecked(False)
+            unlocker.auto = False
+            auto_unlock.setText("自动解锁：关")
+            status.setText("请先录入锁屏密码，再开启自动解锁")
+    auto_unlock.toggled.connect(toggle_auto)
+    unlock_bar.addWidget(auto_unlock)
+    credential_button = QPushButton("录入密码" if not unlocker.credential_stored() else "清除密码")
+    def manage_credential():
+        if unlocker.credential_stored():
+            if QMessageBox.question(window, "清除密码", "从 macOS 钥匙串删除已保存的锁屏密码？",
+                                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                                    QMessageBox.StandardButton.No) == QMessageBox.StandardButton.Yes:
+                unlocker.forget()
+                credential_button.setText("录入密码")
+                status.setText("已清除钥匙串中的锁屏密码")
+            return
+        dialog = QInputDialog(window)
+        dialog.setWindowTitle("录入锁屏密码")
+        dialog.setLabelText("输入手机锁屏数字密码。只保存到 macOS 钥匙串，不写入文件或日志。")
+        dialog.setInputMode(QInputDialog.InputMode.TextInput)
+        dialog.setTextEchoMode(QLineEdit.EchoMode.Password)
+        dialog.setFixedSize(420, 160)
+        if dialog.exec() == QDialog.DialogCode.Accepted:
+            secret = dialog.textValue().strip()
+            if not secret.isdigit():
+                status.setText("锁屏密码必须是数字")
+                return
+            try:
+                unlocker.store(secret)
+                credential_button.setText("清除密码")
+                status.setText("密码已保存到 macOS 钥匙串")
+            except keychain.KeychainError as error:
+                status.setText("保存失败：%s" % error)
+    credential_button.clicked.connect(manage_credential)
+    unlock_bar.addWidget(credential_button)
+    layout.addLayout(unlock_bar)
+    def auto_unlock_if_enabled():
+        if unlocker.auto and state.input_enabled and not unlocker.busy:
+            unlocker.start("automatic")
+    QTimer.singleShot(1500, auto_unlock_if_enabled)
+    events.video_ready.connect(lambda ready: auto_unlock_if_enabled() if ready else None)
     remaining = QLabel()
     extra_bar.addWidget(remaining)
     started = time.monotonic()

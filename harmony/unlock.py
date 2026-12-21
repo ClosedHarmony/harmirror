@@ -1,0 +1,108 @@
+"""Lock-screen unlock by injecting touches on the on-screen keypad.
+
+The PIN is read from the Keychain only for the duration of one unlock and is
+never logged, written to disk, or sent as text. Keypad geometry is discovered
+from the device layout dump rather than hard-coded, because lock-screen keypad
+coordinates differ by device and orientation.
+"""
+import json
+import re
+import struct
+import time
+
+KEYCODE_ENTER = 2054
+
+
+class UnlockError(RuntimeError):
+    pass
+
+
+def keypad_buttons(layout):
+    """Map keypad digit -> (x, y) centre from a uitest layout dump.
+
+    Lock-screen keys expose their digit as text or accessible name. Only nodes
+    that look like keypad digit keys are accepted; anything ambiguous is an
+    error, because guessing would type the wrong PIN.
+    """
+    if isinstance(layout, str):
+        try:
+            layout = json.loads(layout)
+        except ValueError as error:
+            raise UnlockError("layout dump is not valid JSON") from error
+    found = {}
+
+    def visit(node):
+        if isinstance(node, list):
+            for item in node:
+                visit(item)
+            return
+        if not isinstance(node, dict):
+            return
+        attributes = node.get("attributes", node)
+        label = " ".join(
+            str(attributes.get(key, ""))
+            for key in ("text", "accessibilityText", "name", "id", "key", "type")
+            if attributes.get(key) is not None
+        ).strip()
+        bounds = attributes.get("bounds") or attributes.get("rect") or ""
+        match = re.fullmatch(r"\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]", str(bounds).replace(" ", ""))
+        if match and re.search(r"(?<!\d)(\d)(?!\d)", label):
+            x1, y1, x2, y2 = map(int, match.groups())
+            digits = set(re.findall(r"(?<!\d)(\d)(?!\d)", label))
+            if len(digits) == 1 and x2 > x1 and y2 > y1:
+                digit = int(digits.pop())
+                centre = ((x1 + x2) // 2, (y1 + y2) // 2)
+                if digit in found and found[digit] != centre:
+                    raise UnlockError("ambiguous keypad layout for digit %d" % digit)
+                found[digit] = centre
+        for child_key in ("children", "childNodes"):
+            if node.get(child_key):
+                visit(node[child_key])
+
+    visit(layout)
+    missing = set(range(10)) - set(found)
+    if missing:
+        raise UnlockError("keypad digit keys not found in layout (missing %s)" % sorted(missing))
+    return found
+
+
+def plan(secret, buttons, enter_point=None):
+    """Build the touch sequence without exposing the secret in any message."""
+    if not secret or not secret.isdigit():
+        raise UnlockError("a numeric PIN is required")
+    steps = []
+    for digit in secret:
+        x, y = buttons[int(digit)]
+        steps.append(("down", x, y))
+        steps.append(("up", x, y))
+        steps.append(("pause", 90))
+    if enter_point:
+        x, y = enter_point
+        steps += [("down", x, y), ("up", x, y)]
+    else:
+        steps.append(("key", KEYCODE_ENTER))
+    return steps
+
+
+def run_plan(steps, submit, sleep=time.sleep):
+    for step in steps:
+        kind = step[0]
+        if kind == "down":
+            submit(1, struct.pack("!III", 1, step[1], step[2]))
+        elif kind == "up":
+            submit(1, struct.pack("!III", 3, step[1], step[2]))
+        elif kind == "key":
+            submit(2, struct.pack("!I", step[1]))
+        elif kind == "pause":
+            sleep(step[1] / 1000.0)
+
+
+def unlock(load_secret, dump_layout, submit, sleep=time.sleep):
+    """Full unlock. Returns the number of digits typed, never the digits."""
+    secret = load_secret()
+    if not secret:
+        raise UnlockError("no lock-screen credential is stored")
+    buttons = keypad_buttons(dump_layout())
+    steps = plan(secret, buttons)
+    run_plan(steps, submit, sleep)
+    return len(secret)
