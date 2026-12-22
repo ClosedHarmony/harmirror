@@ -348,7 +348,15 @@ def capture(args, hdc, target):
                 time.sleep(0.3)
             else:
                 raise CaptureError("SDK input agent did not become ready")
-            if not input_pids or not verify_owner(hdc, target, input_pids, control_name):
+            input_owner_verified = False
+            input_owner_deadline = time.monotonic() + 2.0
+            while time.monotonic() < input_owner_deadline:
+                input_pids |= extension_pids(hdc_call(hdc, target, "shell", "ps -ef"), input_extension_arg)
+                if input_pids and verify_owner(hdc, target, input_pids, control_name):
+                    input_owner_verified = True
+                    break
+                time.sleep(0.2)
+            if not input_owner_verified:
                 raise CaptureError("SDK input socket has no verified owner")
             hdc_call(hdc, video_target, "fport", "tcp:%d" % control_port, "localabstract:" + control_name)
             owns_control_forward = True
