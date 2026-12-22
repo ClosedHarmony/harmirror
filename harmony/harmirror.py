@@ -185,7 +185,16 @@ def choose_hdc_gui(hdc, requested=None):
     if not selected:
         QMessageBox.warning(dialog, "缺少设备地址", "请输入手机的 IP:端口，例如 192.168.1.20:9711。")
         return choose_hdc_gui(hdc)
-    return selected
+    try:
+        # Verify the address here so an offline TCP target is reported in the
+        # chooser instead of failing later inside the capture daemon.
+        return resolve_hdc(hdc, selected)
+    except Failure as error:
+        QMessageBox.warning(
+            dialog, "HDC 连接失败",
+            "%s\n\n请确认手机端 HDC 仍在监听，且电脑和手机位于同一 Wi‑Fi。" % error,
+        )
+        return choose_hdc_gui(hdc)
 
 
 def android_release(output):
