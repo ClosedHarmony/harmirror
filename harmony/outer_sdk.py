@@ -119,6 +119,33 @@ def extension_pids(output, library):
     return result
 
 
+def harmirror_process_pids(output):
+    """Return only SDK processes launched from harmirror's private directory."""
+    result = set()
+    for line in output.splitlines():
+        fields = line.split()
+        if len(fields) < 8 or not fields[1].isdigit():
+            continue
+        if "uitest" in fields[7:] and any(
+            "/data/local/tmp/harmirror_" in token or
+            token.startswith("harmirror_") or
+            "/harmirror_" in token
+            for token in fields[7:]
+        ):
+            result.add(int(fields[1]))
+    return result
+
+
+def cleanup_harmirror_daemons(hdc, target):
+    """Stop stale daemons owned by this tool and remove their private files."""
+    pids = harmirror_process_pids(hdc_call(hdc, target, "shell", "ps -ef"))
+    for pid in pids:
+        hdc_call(hdc, target, "shell", "kill -9 %d" % pid)
+    if pids:
+        hdc_call(hdc, target, "shell", "rm -rf /data/local/tmp/harmirror_*")
+    return len(pids)
+
+
 def verify_owner(hdc, target, pids, socket_name=SOCKET_NAME):
     # /proc/net/unix inode must be open by one of our extension processes.
     # This prevents invoking onEnd on another client's capture service.
@@ -208,6 +235,7 @@ def capture(args, hdc, target):
     ffplay = shutil.which("ffplay") or "/opt/homebrew/bin/ffplay"
     if args.play and sink is None and not os.access(ffplay, os.X_OK):
         raise CaptureError("ffplay is required for outer-sdk --play")
+    cleanup_harmirror_daemons(hdc, target)
     existing = hdc_call(hdc, target, "shell", "cat /proc/net/unix")
     if SOCKET_NAME in existing:
         raise CaptureError("A capture daemon already owns scrcpy_grpc_socket; close its session yourself")

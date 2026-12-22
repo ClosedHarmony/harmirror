@@ -84,6 +84,11 @@ class Tests(unittest.TestCase):
         output += "root 113 1 0 12:00 ? 00:00:00 sh -c uitest start-daemon --extension-name ours.z.so\n"
         self.assertEqual(module.extension_pids(output, "ours.z.so"), {111})
 
+    def test_harmirror_processes_are_scoped_to_private_directory(self):
+        output = "root 111 1 0 12:00 ? 00:00:00 uitest start-daemon --extension-name harmirror_old/libharmirror_old.z.so\n"
+        output += "root 112 1 0 12:00 ? 00:00:00 uitest start-daemon --extension-name other/libother.z.so\n"
+        self.assertEqual(module.harmirror_process_pids(output), {111})
+
     def test_socket_owner_must_match(self):
         listing = "0000: 00000002 00000000 00010000 0001 01 54321 @scrcpy_grpc_socket\n"
         with patch.object(module, "hdc_call", side_effect=[listing, "3 -> socket:[54321]"]):

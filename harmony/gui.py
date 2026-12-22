@@ -629,6 +629,24 @@ def launch(args, hdc, target):
         if message:
             errors.append(message)
             status.setText("会话失败：" + message)
+            if "capture daemon already owns" in message or "SDK input session owns" in message:
+                answer = QMessageBox.question(
+                    window, "发现残留会话",
+                    "设备上有上一次 harmirror 会话残留。是否清理残留进程并重试？\n"
+                    "只会清理 /data/local/tmp/harmirror_* 下由 harmirror 启动的进程。",
+                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                    QMessageBox.StandardButton.Yes,
+                )
+                if answer == QMessageBox.StandardButton.Yes:
+                    try:
+                        from outer_sdk import cleanup_harmirror_daemons
+                        count = cleanup_harmirror_daemons(hdc, target)
+                        errors.pop()
+                        status.setText("已清理 %d 个残留进程，正在重试…" % count)
+                        restart_session()
+                        return
+                    except Exception as cleanup_error:
+                        status.setText("清理失败：%s" % cleanup_error)
         else:
             status.setText("会话已结束；可关闭窗口")
         screen.view_only = True
