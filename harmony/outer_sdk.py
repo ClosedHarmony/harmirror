@@ -322,7 +322,15 @@ def capture(args, hdc, target):
         else:
             log = hdc_call(hdc, target, "shell", "cat " + shlex.quote(remote + "/daemon.log"))
             raise CaptureError("SDK daemon did not become ready: " + log[-4000:])
-        if not pids or not verify_owner(hdc, target, pids):
+        owner_verified = False
+        owner_deadline = time.monotonic() + 2.0
+        while time.monotonic() < owner_deadline:
+            pids |= extension_pids(hdc_call(hdc, target, "shell", "ps -ef"), extension_arg)
+            if pids and verify_owner(hdc, target, pids):
+                owner_verified = True
+                break
+            time.sleep(0.2)
+        if not owner_verified:
             raise CaptureError("Capture socket appeared without a verified daemon owner")
         hdc_call(hdc, video_target, "fport", "tcp:%d" % port, "localabstract:" + SOCKET_NAME)
         owns_forward = True
