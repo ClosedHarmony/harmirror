@@ -172,6 +172,14 @@ def choose_hdc_gui(hdc, requested=None):
     address = QLineEdit()
     address.setPlaceholderText("局域网 HDC 地址，例如 192.168.1.20:9711")
     layout.addWidget(address)
+    def update_address_mode(index):
+        manual = combo.itemData(index) == ""
+        address.setVisible(manual)
+        address.setEnabled(manual)
+        if not manual:
+            address.clear()
+    combo.currentIndexChanged.connect(update_address_mode)
+    update_address_mode(combo.currentIndex())
     buttons = QDialogButtonBox(
         QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
     )
@@ -181,7 +189,7 @@ def choose_hdc_gui(hdc, requested=None):
 
     if dialog.exec() != QDialog.DialogCode.Accepted:
         raise Failure("未选择 HDC 设备")
-    selected = address.text().strip() or combo.currentData() or default_target
+    selected = combo.currentData() or address.text().strip() or default_target
     if not selected:
         QMessageBox.warning(dialog, "缺少设备地址", "请输入手机的 IP:端口，例如 192.168.1.20:9711。")
         return choose_hdc_gui(hdc)
