@@ -141,6 +141,53 @@ def resolve_hdc(hdc, requested=None, gui=False, interactive=None):
         raise Failure("Requested HDC endpoint is not connected: "+requested)
 
 
+def choose_hdc_gui(hdc, requested=None):
+    """Choose a connected HDC target or enter a LAN/NetBird IPv4 endpoint."""
+    from PySide6.QtWidgets import (
+        QApplication, QComboBox, QDialog, QDialogButtonBox, QLabel,
+        QLineEdit, QMessageBox, QVBoxLayout,
+    )
+
+    app = QApplication.instance() or QApplication([])
+    output = run([hdc, "list", "targets", "-v"])
+    devices = connected_hdc_devices(output)
+    if requested:
+        return requested
+    if len(devices) == 1:
+        default_target = devices[0][0]
+    else:
+        default_target = ""
+
+    dialog = QDialog()
+    dialog.setWindowTitle("选择 HarmonyOS 设备")
+    layout = QVBoxLayout(dialog)
+    layout.addWidget(QLabel("选择已连接设备，或输入同一网络中的 HDC 地址（例如 192.168.1.20:9711）。"))
+    combo = QComboBox()
+    combo.addItem("手动输入网络地址", "")
+    for target, kind in devices:
+        combo.addItem("%s（%s）" % (target, kind), target)
+    if default_target:
+        combo.setCurrentIndex(1)
+    layout.addWidget(combo)
+    address = QLineEdit()
+    address.setPlaceholderText("局域网 HDC 地址，例如 192.168.1.20:9711")
+    layout.addWidget(address)
+    buttons = QDialogButtonBox(
+        QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
+    )
+    layout.addWidget(buttons)
+    buttons.accepted.connect(dialog.accept)
+    buttons.rejected.connect(dialog.reject)
+
+    if dialog.exec() != QDialog.DialogCode.Accepted:
+        raise Failure("未选择 HDC 设备")
+    selected = address.text().strip() or combo.currentData() or default_target
+    if not selected:
+        QMessageBox.warning(dialog, "缺少设备地址", "请输入手机的 IP:端口，例如 192.168.1.20:9711。")
+        return choose_hdc_gui(hdc)
+    return selected
+
+
 def android_release(output):
     release = output.strip()
     if not release or len(release) > 64 or any(c not in "0123456789.abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_-" for c in release):
@@ -197,7 +244,7 @@ def mirror(args, extra, config):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=["container", "doctor", "outer", "outer-sdk", "control"])
+    parser.add_argument("mode", nargs="?", default="outer", choices=["container", "doctor", "outer", "outer-sdk", "control"])
     parser.add_argument("--hdc-target", help="HDC serial or network address such as 100.99.52.94:9711")
     parser.add_argument("--adb-target")
     parser.add_argument("--hdc")
@@ -251,7 +298,11 @@ def main(argv=None):
             raise Failure("outer-sdk does not accept scrcpy pass-through flags")
         from outer_sdk import capture, CaptureError
         hdc = tool("hdc", args.hdc or config.get("hdc"), DEVECO_HDC)
-        target = resolve_hdc(hdc,args.hdc_target or config.get("hdc_target"),gui=args.play and args.viewer=="qt")
+        requested_target = args.hdc_target or config.get("hdc_target")
+        if args.play and args.viewer == "qt" and not requested_target:
+            target = choose_hdc_gui(hdc)
+        else:
+            target = resolve_hdc(hdc, requested_target, gui=args.play and args.viewer=="qt")
         if not args.hdc_target and not config.get("hdc_target"):
             args.hdc_target = target
         if args.video_hdc_target:

@@ -32,8 +32,16 @@ harmirror doctor
 启动外层 HarmonyOS 镜像。
 
 ```sh
+# 无参数启动也会进入这个 GUI
+harmirror
+
 harmirror outer --sdk-jar /path/to/hosScrcpy.jar
 ```
+
+无参数启动时，GUI 会先打开「选择 HarmonyOS 设备」窗口。选择列表中的 USB/TCP
+设备，或在输入框填写手机的局域网地址，例如 `192.168.1.20:9711`，点击确定后
+harmirror 会尝试通过 HDC 连接手机。电脑和手机需要在同一个 Wi‑Fi 网络中，手机端
+HDC 服务也必须已经监听该地址并完成主机认证。
 
 `--hdc-target` 省略时，单个已连接设备会自动选择，多个 USB/TCP 设备会显示列表。
 也可以直接指定连接方式。
