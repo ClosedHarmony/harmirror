@@ -330,10 +330,16 @@ def launch(args, hdc, target):
     action_buttons=[]
     power_buttons=[]
     unlock_button = None
+    unlocker = None
+    def action_click(op, code):
+        control.submit(op, struct.pack("!I", code))
+        if op == 7 and code == 1 and unlocker is not None and unlocker.auto:
+            unlocker.reset_auto_attempt()
+            QTimer.singleShot(1200, auto_unlock_if_enabled)
     for text, op, code in [("返回", 4, 2), ("主页", 4, 1), ("任务", 2, 2720), ("亮屏",7,1),("熄屏",7,2),("音量－", 2, 17), ("音量＋", 2, 16)]:
         button = QPushButton(text)
         button.setEnabled(not args.view_only)
-        button.clicked.connect(lambda checked=False, op=op, code=code: control.submit(op, struct.pack("!I", code)))
+        button.clicked.connect(lambda checked=False, op=op, code=code: action_click(op, code))
         bar.addWidget(button)
         action_buttons.append(button)
         if op==7:

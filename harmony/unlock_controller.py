@@ -51,6 +51,9 @@ class UnlockController:
     def forget(self):
         return keychain.forget()
 
+    def reset_auto_attempt(self):
+        self.attempted_lock = False
+
     def start(self, reason="manual"):
         if self.busy:
             self.unlock_events.status.emit("解锁正在进行中")
@@ -66,6 +69,10 @@ class UnlockController:
 
     def _run(self, reason):
         try:
+            if self.power_state and self.power_state() in {"INACTIVE", "SLEEP", "DOZE"}:
+                if self.wake:
+                    self.wake()
+                    time.sleep(0.5)
             if not self.is_locked():
                 self.attempted_lock = False
                 self.unlock_events.finished.emit("设备已解锁")
@@ -73,10 +80,6 @@ class UnlockController:
             if not self.credential_stored():
                 self.unlock_events.finished.emit("尚未录入锁屏密码")
                 return
-            if self.power_state and self.power_state() in {"INACTIVE", "SLEEP", "DOZE"}:
-                if self.wake:
-                    self.wake()
-                    time.sleep(0.5)
             layout = self.dump_layout()
             if not layout:
                 raise unlock.UnlockError("无法读取锁屏布局")
@@ -94,6 +97,8 @@ class UnlockController:
             steps = unlock.plan(secret, buttons)
             unlock.run_plan(steps, self.control.submit)
             unlocked = wait_until_unlocked(self.is_locked)
+            if unlocked:
+                self.attempted_lock = False
             self.unlock_events.finished.emit(
                 "设备已解锁" if unlocked else "已输入 %d 位密码，设备仍处于锁定状态" % len(secret)
             )
