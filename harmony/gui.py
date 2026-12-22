@@ -289,17 +289,23 @@ class Screen(QWidget):
         self.control.submit(3, struct.pack("!II", *self.last) + text.encode())
 
 
+def operation_target(args, setup_target):
+    """Use the explicitly selected remote HDC endpoint for device operations."""
+    return getattr(args, "video_hdc_target", None) or setup_target
+
+
 def launch(args, hdc, target):
     from outer_sdk import capture, hdc_call
     app = QApplication.instance() or QApplication([])
     app.setApplicationName("harmirror")
     events = Events()
+    power_target = operation_target(args, target)
     def power(action):
         from display_power import desired_command
-        state_dump=hdc_call(hdc,target,"shell",'hidumper -s PowerManagerService -a "-s"',timeout=10)
+        state_dump=hdc_call(hdc,power_target,"shell",'hidumper -s PowerManagerService -a "-s"',timeout=10)
         command=desired_command(action,state_dump)
         if command:
-            hdc_call(hdc,target,"shell",command,timeout=10)
+            hdc_call(hdc,power_target,"shell",command,timeout=10)
     control = Control(events, args.protected_window_debug, power)
     sink = Sink(events)
     args._gui_sink = sink

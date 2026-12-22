@@ -20,6 +20,10 @@ except ImportError:
 
 @unittest.skipIf(gui is None, "Install harmirror GUI requirements to run Qt tests")
 class Tests(unittest.TestCase):
+    def test_operation_target_prefers_explicit_remote_endpoint(self):
+        self.assertEqual(gui.operation_target(SimpleNamespace(video_hdc_target="netbird:9711"), "usb"), "netbird:9711")
+        self.assertEqual(gui.operation_target(SimpleNamespace(video_hdc_target=None), "usb"), "usb")
+
     def test_recording_waits_for_keyframe_and_refuses_overwrite(self):
         sink=gui.Sink(gui.Events())
         sink.configuration=b"config"
