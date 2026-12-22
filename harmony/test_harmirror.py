@@ -17,6 +17,12 @@ class Tests(unittest.TestCase):
             self.assertEqual(module.resolve_hdc("hdc","100.99.1.2:9711"),"100.99.1.2:9711")
             self.assertEqual(run.call_args_list[1].args[0],["hdc","tconn","100.99.1.2:9711"])
 
+    def test_reconnects_requested_lan_endpoint(self):
+        offline="192.168.1.20:9711 TCP Offline althdc hdc\n"
+        connected="192.168.1.20:9711 TCP Connected althdc hdc\n"
+        with patch.object(module,"run",side_effect=[offline,"Connect OK",connected]):
+            self.assertEqual(module.resolve_hdc("hdc","192.168.1.20:9711"),"192.168.1.20:9711")
+
     def test_offline_gui_still_opens(self):
         with patch.object(module,"run",return_value="SERIAL USB Offline localhost hdc\n") as run:
             self.assertEqual(module.resolve_hdc("hdc","SERIAL",gui=True),"SERIAL")

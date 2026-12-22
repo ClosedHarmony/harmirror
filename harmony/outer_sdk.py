@@ -223,13 +223,11 @@ def capture(args, hdc, target):
     if protected_options:
         device_rows = protected_endpoint_rows(hdc, target)
         if video_target != target:
-            address = hdc_call(hdc, target, "shell", "ip -4 -o addr show dev wt0")
-            addresses = [word.split('/')[0] for word in address.split() if '/' in word and word[0].isdigit()]
-            if not any(video_target.startswith(ip + ":") for ip in addresses) or not any(
-                len(row) >= 4 and row[0] == video_target and row[2] == "Connected" and
-                row[3] in {"althdc-harmony-shell", "localhost"}
-                for row in device_rows):
-                raise CaptureError("Protected video must use USB or the authenticated althdc endpoint on the current NetBird interface")
+            if not any(len(row) >= 3 and row[0] == video_target and row[2] == "Connected"
+                       for row in device_rows):
+                raise CaptureError("Protected video HDC endpoint is not connected")
+            if hdc_call(hdc, video_target, "shell", "id -u").strip() != "0":
+                raise CaptureError("Protected video requires an authenticated root HDC endpoint")
         metadata = hdc_call(hdc, target, "shell", 'hidumper -s WindowManagerService -a "-a"')
         try:
             check_window_owner(metadata, args.capture_app_pid, args.capture_window_id)

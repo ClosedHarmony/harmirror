@@ -11,15 +11,16 @@ python3 harmony/install-launcher.py
 harmirror outer --hdc-target USB_SERIAL
 ```
 
-For video and input through the authenticated NetBird HDC endpoint:
+For video and input through an authenticated LAN or NetBird HDC endpoint:
 
 ```sh
 harmirror outer --hdc-target USB_SERIAL --video-hdc-target NETBIRD_IP:9711
 ```
 
-USB still deploys/starts the person's local DevEco SDK payloads. Only the
-explicit TCP endpoint is reconnected; there is no subnet scan or system
-wireless-debugging change. Connection failure is displayed in the GUI.
+USB or an authenticated network HDC can deploy and start the local DevEco SDK
+payloads. Only the explicit TCP endpoint is reconnected. There is no subnet
+scan or system wireless-debugging change. Connection failure is displayed in
+the GUI.
 
 Normal and protected sessions have no default time limit. Use `--duration N`
 only when a bounded session is wanted; `--duration 0` means unlimited.

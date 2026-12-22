@@ -5,6 +5,9 @@ mouse/keyboard control, power/navigation, connection masks, screenshot/record
 and the lockscreen-debug switch. `--viewer ffplay` keeps the legacy view-only
 path described in older validation notes below.
 
+See [USAGE.md](USAGE.md) for the complete USB, LAN, NetBird, protected-window,
+unlock and wake-lock procedures.
+
 HarmonyOS-aware launcher for this scrcpy fork. The Android server and media
 protocol remain upstream scrcpy. The launcher distinguishes the Android
 container from the outer HarmonyOS ADB/HDC endpoints before deploying a server.
