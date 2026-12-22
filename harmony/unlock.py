@@ -17,6 +17,16 @@ class UnlockError(RuntimeError):
     pass
 
 
+def layout_is_locked(layout):
+    if isinstance(layout, (dict, list)):
+        layout = json.dumps(layout, ensure_ascii=False)
+    return any(marker in str(layout) for marker in (
+        "MainPageView_Screen_Lock_Home",
+        "BouncerView_Screen_Lock_Home",
+        "ScreenLockRootComponent",
+    ))
+
+
 def layout_size(layout):
     if isinstance(layout, str):
         try:

@@ -487,6 +487,10 @@ def launch(args, hdc, target):
     def is_locked():
         try:
             from protected_capture import lockscreen_scope, ProtectedCaptureError
+            from unlock import layout_is_locked
+            layout = dump_layout()
+            if layout and not layout_is_locked(layout):
+                return False
             metadata = hdc_call(hdc, power_target, "shell", 'hidumper -s WindowManagerService -a "-a"', timeout=10)
             lockscreen_scope(metadata)
             return True

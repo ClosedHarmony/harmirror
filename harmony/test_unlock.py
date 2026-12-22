@@ -59,6 +59,11 @@ def key(digit, x, y, size=100):
 
 
 class KeypadTests(unittest.TestCase):
+    def test_layout_lock_state_markers(self):
+        self.assertTrue(unlock.layout_is_locked('{"id":"BouncerView_Screen_Lock_Home"}'))
+        self.assertTrue(unlock.layout_is_locked('{"id":"ScreenLockRootComponent"}'))
+        self.assertFalse(unlock.layout_is_locked('{"id":"DesktopWindow"}'))
+
     def test_parses_all_digits(self):
         nodes = [key(d, 100 + (d % 3) * 200, 800 + (d // 3) * 200) for d in range(10)]
         buttons = unlock.keypad_buttons(layout(*nodes))
