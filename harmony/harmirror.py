@@ -60,12 +60,17 @@ def run(command, timeout=20, env=None):
     return result.stdout
 
 
-def choose_hdc(output, requested=None):
+def connected_hdc_devices(output):
     devices = []
     for line in output.splitlines():
         fields = line.split()
         if len(fields) >= 3 and fields[2] == "Connected":
             devices.append((fields[0], fields[1]))
+    return devices
+
+
+def choose_hdc(output, requested=None):
+    devices = connected_hdc_devices(output)
     if requested:
         if requested not in [key for key, _ in devices]:
             raise Failure("Requested HDC target is not connected: " + requested)
@@ -77,12 +82,41 @@ def choose_hdc(output, requested=None):
     return candidates[0]
 
 
-def resolve_hdc(hdc, requested=None, gui=False):
+def select_hdc(output, input_fn=input, output_fn=print):
+    """List connected HDC targets and let the operator choose one."""
+    devices = connected_hdc_devices(output)
+    if not devices:
+        raise Failure("No connected HDC devices found")
+    if len(devices) == 1:
+        return devices[0][0]
+    output_fn("Connected HDC devices:")
+    for index, (target, kind) in enumerate(devices, 1):
+        output_fn("  %d) %s (%s)" % (index, target, kind))
+    try:
+        answer = input_fn("Select a device number or enter an HDC address (IP:port): ").strip()
+    except (EOFError, KeyboardInterrupt) as error:
+        raise Failure("Choose one connected device with --hdc-target") from error
+    if answer.isdigit() and 1 <= int(answer) <= len(devices):
+        return devices[int(answer) - 1][0]
+    if answer and answer in [target for target, _ in devices]:
+        return answer
+    raise Failure("Unknown HDC selection: " + answer)
+
+
+def resolve_hdc(hdc, requested=None, gui=False, interactive=None):
     output=run([hdc,"list","targets","-v"])
+    if not requested:
+        if interactive is None:
+            interactive = sys.stdin.isatty()
+        devices = connected_hdc_devices(output)
+        if interactive and len(devices) > 1:
+            return select_hdc(output)
     try:
         return choose_hdc(output,requested)
     except Failure:
         if not requested:
+            if interactive:
+                return select_hdc(output)
             raise
         host,separator,number=requested.rpartition(":")
         tcp=False
@@ -126,7 +160,7 @@ def mirror(args, extra, config):
     try:
         if not target:
             hdc = tool("hdc", args.hdc or config.get("hdc"), DEVECO_HDC)
-            selected = choose_hdc(run([hdc, "list", "targets", "-v"]), args.hdc_target or config.get("hdc_target"))
+            selected = resolve_hdc(hdc, args.hdc_target or config.get("hdc_target"))
             if args.start_relay:
                 run([hdc, "-t", selected, "shell", "/data/local/harmony-services/bin/hsvc start container-adb"])
             forward = "tcp:%d tcp:5556" % bridge
@@ -164,7 +198,7 @@ def mirror(args, extra, config):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("mode", choices=["container", "doctor", "outer", "outer-sdk", "control"])
-    parser.add_argument("--hdc-target")
+    parser.add_argument("--hdc-target", help="HDC serial or network address such as 100.99.52.94:9711")
     parser.add_argument("--adb-target")
     parser.add_argument("--hdc")
     parser.add_argument("--adb")
@@ -218,6 +252,8 @@ def main(argv=None):
         from outer_sdk import capture, CaptureError
         hdc = tool("hdc", args.hdc or config.get("hdc"), DEVECO_HDC)
         target = resolve_hdc(hdc,args.hdc_target or config.get("hdc_target"),gui=args.play and args.viewer=="qt")
+        if not args.hdc_target and not config.get("hdc_target"):
+            args.hdc_target = target
         if args.video_hdc_target:
             args.video_hdc_target = resolve_hdc(hdc,args.video_hdc_target,gui=args.play and args.viewer=="qt")
         try:

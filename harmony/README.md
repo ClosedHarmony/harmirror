@@ -17,6 +17,11 @@ python3 harmony/harmirror.py doctor
 python3 harmony/harmirror.py container --hdc-target USB_SERIAL
 ```
 
+When `--hdc-target` is omitted, harmirror lists connected USB and TCP HDC
+devices. One connected device is selected automatically. If several are
+connected, choose a numbered entry at the prompt. A NetBird endpoint can be
+specified directly, for example `--hdc-target 100.99.52.94:9711`.
+
 Install a convenient user-local command (the repository must remain at its
 current location):
 

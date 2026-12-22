@@ -32,6 +32,24 @@ class Tests(unittest.TestCase):
             module.choose_hdc(devices)
         self.assertEqual(module.choose_hdc(devices, "TWO"), "TWO")
 
+    def test_interactive_selection_lists_usb_and_network_targets(self):
+        devices = "100.99.52.94:9711 TCP Connected localhost hdc\nSERIAL USB Connected localhost hdc\n"
+        shown = []
+        self.assertEqual(module.select_hdc(devices, input_fn=lambda prompt: shown.append(prompt) or "1",
+                                           output_fn=shown.append), "100.99.52.94:9711")
+        self.assertIn("Connected HDC devices:", shown)
+        self.assertTrue(any("SERIAL (USB)" in line for line in shown))
+
+    def test_single_connected_target_is_selected_without_prompt(self):
+        devices = "100.99.52.94:9711 TCP Connected localhost hdc\n"
+        self.assertEqual(module.select_hdc(devices, input_fn=lambda _: self.fail("prompted")), "100.99.52.94:9711")
+
+    def test_resolve_interactive_does_not_silently_prefer_usb(self):
+        devices = "100.99.52.94:9711 TCP Connected localhost hdc\nSERIAL USB Connected localhost hdc\n"
+        with patch.object(module, "run", return_value=devices), patch.object(module, "select_hdc", return_value="100.99.52.94:9711") as select:
+            self.assertEqual(module.resolve_hdc("hdc", interactive=True), "100.99.52.94:9711")
+            select.assert_called_once_with(devices)
+
     def test_rejects_offline_device(self):
         with self.assertRaises(module.Failure):
             module.choose_hdc("SERIAL USB Offline localhost hdc", "SERIAL")
