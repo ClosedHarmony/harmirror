@@ -1,5 +1,6 @@
 import importlib.util
 import struct
+import ctypes
 from pathlib import Path
 import unittest
 from unittest.mock import patch
@@ -16,33 +17,27 @@ keychain = load("keychain")
 unlock = load("unlock")
 
 
-class FakeCompleted:
-    def __init__(self, returncode=0, stdout="", stderr=""):
-        self.returncode = returncode
-        self.stdout = stdout
-        self.stderr = stderr
-
-
 class KeychainTests(unittest.TestCase):
     def test_load_missing_returns_none(self):
-        with patch.object(keychain.subprocess, "run", return_value=FakeCompleted(44, "", "SecKeychainSearchCopyNext: The specified item could not be found in the keychain.")):
+        with patch.object(keychain, "_find", return_value=None):
             self.assertIsNone(keychain.load())
 
     def test_load_denied_is_error(self):
-        with patch.object(keychain.subprocess, "run", return_value=FakeCompleted(36, "", "User interaction is not allowed.")):
+        with patch.object(keychain, "_find", side_effect=keychain.KeychainError("keychain access was denied")):
             with self.assertRaises(keychain.KeychainError):
                 keychain.load()
 
-    def test_store_passes_secret_on_stdin_not_argv(self):
-        calls = []
-        def fake_run(argv, **kwargs):
-            calls.append((argv, kwargs.get("input")))
-            return FakeCompleted(0, "", "")
-        with patch.object(keychain.subprocess, "run", side_effect=fake_run), patch.object(keychain, "exists", return_value=False):
+    def test_store_passes_secret_as_native_keychain_bytes(self):
+        class FakeSecurity:
+            def __init__(self):
+                self.secret = None
+            def SecKeychainAddGenericPassword(self, *args):
+                self.secret = ctypes.string_at(args[6], args[5])
+                return 0
+        security = FakeSecurity()
+        with patch.object(keychain, "_security", return_value=security), patch.object(keychain, "_find", return_value=None):
             keychain.store("1234")
-        argv, stdin = calls[-1]
-        self.assertNotIn("1234", argv)
-        self.assertEqual(stdin, b"1234\n")
+        self.assertEqual(security.secret, b"1234")
 
     def test_store_rejects_unsafe_secret(self):
         for bad in ["", "12\n34", "1\0", "x" * 65, "12a"]:
@@ -51,7 +46,7 @@ class KeychainTests(unittest.TestCase):
                     keychain.store(bad)
 
     def test_forget_when_absent(self):
-        with patch.object(keychain, "exists", return_value=False):
+        with patch.object(keychain, "_find", return_value=None):
             self.assertFalse(keychain.forget())
 
 
@@ -88,6 +83,12 @@ class KeypadTests(unittest.TestCase):
     def test_invalid_json_is_error(self):
         with self.assertRaises(unlock.UnlockError):
             unlock.keypad_buttons("not json")
+
+    def test_layout_ids_do_not_look_like_keypad_digits(self):
+        clock = {"attributes": {"id": "Text_Digital_Text_0_0", "key": "session16",
+                                 "type": "Text", "bounds": "[0,0][100,100]"}}
+        with self.assertRaises(unlock.UnlockError):
+            unlock.keypad_buttons(layout(clock))
 
 
 class PlanTests(unittest.TestCase):
@@ -128,6 +129,15 @@ class PlanTests(unittest.TestCase):
     def test_unlock_without_credential(self):
         with self.assertRaises(unlock.UnlockError):
             unlock.unlock(lambda: None, lambda: {}, lambda op, body: None)
+
+    def test_reveal_keypad_swipes_from_layout_bottom(self):
+        submitted = []
+        sleeps = []
+        unlock.reveal_keypad({"attributes": {"bounds": "[0,0][1256,2760]"}},
+                             lambda op, body: submitted.append((op, struct.unpack("!III", body))),
+                             sleep=sleeps.append)
+        self.assertEqual(submitted, [(1, (1, 628, 2645)), (1, (2, 628, 1380)), (1, (3, 628, 1380))])
+        self.assertEqual(sleeps, [0.06, 0.12, 0.35])
 
 
 if __name__ == "__main__":

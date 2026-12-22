@@ -6,6 +6,7 @@ import threading
 import time
 import signal
 import copy
+import re
 
 import av
 from PySide6.QtCore import Qt, Signal, QTimer, QObject
@@ -306,6 +307,11 @@ def launch(args, hdc, target):
         command=desired_command(action,state_dump)
         if command:
             hdc_call(hdc,power_target,"shell",command,timeout=10)
+    def power_state():
+        state_dump = hdc_call(hdc, power_target, "shell",
+                              'hidumper -s PowerManagerService -a "-s"', timeout=10)
+        match = re.search(r"Current State:\s*(\w+)", state_dump)
+        return match.group(1) if match else None
     control = Control(events, args.protected_window_debug, power)
     sink = Sink(events)
     args._gui_sink = sink
@@ -474,11 +480,22 @@ def launch(args, hdc, target):
     from unlock_controller import UnlockController
     import keychain
     def dump_layout():
-        output = hdc_call(hdc, target, "shell",
+        output = hdc_call(hdc, power_target, "shell",
                           "uitest dumpLayout -p /data/local/tmp/harmirror-layout.json >/dev/null 2>&1; cat /data/local/tmp/harmirror-layout.json; rm -f /data/local/tmp/harmirror-layout.json",
                           timeout=15)
         return output if output.strip().startswith("{") or output.strip().startswith("[") else ""
-    unlocker = UnlockController(events, control, dump_layout, lambda: state.input_enabled)
+    def is_locked():
+        try:
+            from protected_capture import lockscreen_scope, ProtectedCaptureError
+            metadata = hdc_call(hdc, power_target, "shell", 'hidumper -s WindowManagerService -a "-a"', timeout=10)
+            lockscreen_scope(metadata)
+            return True
+        except ProtectedCaptureError:
+            return False
+        except Exception:
+            return True
+    unlocker = UnlockController(events, control, dump_layout, lambda: state.input_enabled,
+                               is_locked=is_locked, wake=lambda: power(1), power_state=power_state)
     def unlock_state(message):
         status.setText(message)
     unlocker.unlock_events.finished.connect(unlock_state)
@@ -532,8 +549,9 @@ def launch(args, hdc, target):
     def auto_unlock_if_enabled():
         if unlocker.auto and state.input_enabled and not unlocker.busy:
             unlocker.start("automatic")
-    QTimer.singleShot(1500, auto_unlock_if_enabled)
-    events.video_ready.connect(lambda ready: auto_unlock_if_enabled() if ready else None)
+    unlock_poll = QTimer(window)
+    unlock_poll.timeout.connect(auto_unlock_if_enabled)
+    unlock_poll.start(1500)
     remaining = QLabel()
     extra_bar.addWidget(remaining)
     started = time.monotonic()

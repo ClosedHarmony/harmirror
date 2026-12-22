@@ -17,6 +17,37 @@ class UnlockError(RuntimeError):
     pass
 
 
+def layout_size(layout):
+    if isinstance(layout, str):
+        try:
+            layout = json.loads(layout)
+        except ValueError as error:
+            raise UnlockError("layout dump is not valid JSON") from error
+    attributes = layout.get("attributes", {}) if isinstance(layout, dict) else {}
+    match = re.fullmatch(r"\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]",
+                         str(attributes.get("bounds", "")).replace(" ", ""))
+    if not match:
+        raise UnlockError("screen bounds not found in layout dump")
+    _, _, x2, y2 = map(int, match.groups())
+    if x2 <= 0 or y2 <= 0:
+        raise UnlockError("invalid screen bounds in layout dump")
+    return x2, y2
+
+
+def reveal_keypad(layout, submit, sleep=time.sleep):
+    """Swipe up from the lock screen home page to reveal its PIN keypad."""
+    width, height = layout_size(layout)
+    x = width // 2
+    start = height - max(60, height // 24)
+    end = max(height // 3, height // 2)
+    submit(1, struct.pack("!III", 1, x, start))
+    sleep(0.06)
+    submit(1, struct.pack("!III", 2, x, end))
+    sleep(0.12)
+    submit(1, struct.pack("!III", 3, x, end))
+    sleep(0.35)
+
+
 def keypad_buttons(layout):
     """Map keypad digit -> (x, y) centre from a uitest layout dump.
 
@@ -41,7 +72,7 @@ def keypad_buttons(layout):
         attributes = node.get("attributes", node)
         label = " ".join(
             str(attributes.get(key, ""))
-            for key in ("text", "accessibilityText", "name", "id", "key", "type")
+            for key in ("text", "accessibilityText", "name")
             if attributes.get(key) is not None
         ).strip()
         bounds = attributes.get("bounds") or attributes.get("rect") or ""
