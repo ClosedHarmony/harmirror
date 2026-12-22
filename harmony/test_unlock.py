@@ -90,6 +90,17 @@ class KeypadTests(unittest.TestCase):
         with self.assertRaises(unlock.UnlockError):
             unlock.keypad_buttons(layout(clock))
 
+    def test_maps_unlabelled_three_by_four_keypad(self):
+        nodes = []
+        for row in range(4):
+            for column in range(3):
+                x, y = 173 + column * 336, 1262 + row * 308
+                nodes.append({"attributes": {"clickable": "true",
+                    "bounds": "[%d,%d][%d,%d]" % (x, y, x + 238, y + 238)}})
+        buttons = unlock.keypad_buttons(layout(*nodes))
+        self.assertEqual(buttons[1], (292, 1381))
+        self.assertEqual(buttons[0], (628, 2305))
+
 
 class PlanTests(unittest.TestCase):
     def setUp(self):

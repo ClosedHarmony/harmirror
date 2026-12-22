@@ -61,6 +61,7 @@ def keypad_buttons(layout):
         except ValueError as error:
             raise UnlockError("layout dump is not valid JSON") from error
     found = {}
+    candidates = []
 
     def visit(node):
         if isinstance(node, list):
@@ -77,6 +78,10 @@ def keypad_buttons(layout):
         ).strip()
         bounds = attributes.get("bounds") or attributes.get("rect") or ""
         match = re.fullmatch(r"\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]", str(bounds).replace(" ", ""))
+        if match and str(attributes.get("clickable", "")).lower() == "true":
+            x1, y1, x2, y2 = map(int, match.groups())
+            if x2 > x1 and y2 > y1:
+                candidates.append((x1, y1, x2, y2))
         if match and re.search(r"(?<!\d)(\d)(?!\d)", label):
             x1, y1, x2, y2 = map(int, match.groups())
             digits = set(re.findall(r"(?<!\d)(\d)(?!\d)", label))
@@ -91,6 +96,25 @@ def keypad_buttons(layout):
                 visit(node[child_key])
 
     visit(layout)
+    if len(found) != 10:
+        sizes = {}
+        for x1, y1, x2, y2 in candidates:
+            sizes.setdefault((x2 - x1, y2 - y1), []).append((x1, y1, x2, y2))
+        for group in sizes.values():
+            columns = sorted({item[0] for item in group})
+            rows = sorted({item[1] for item in group})
+            if len(group) != 12 or len(columns) != 3 or len(rows) != 4:
+                continue
+            if any(sum(item[0] == x for item in group) != 4 for x in columns):
+                continue
+            if any(sum(item[1] == y for item in group) != 3 for y in rows):
+                continue
+            ordered = sorted(group, key=lambda item: (item[1], item[0]))
+            for digit, item in zip((1, 2, 3, 4, 5, 6, 7, 8, 9, None, 0, None), ordered):
+                if digit is not None:
+                    x1, y1, x2, y2 = item
+                    found[digit] = ((x1 + x2) // 2, (y1 + y2) // 2)
+            break
     missing = set(range(10)) - set(found)
     if missing:
         raise UnlockError("keypad digit keys not found in layout (missing %s)" % sorted(missing))
