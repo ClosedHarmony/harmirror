@@ -174,6 +174,14 @@ def disconnected_device(error):
     }
 
 
+def protected_endpoint_rows(hdc, target):
+    """Validate the selected HDC endpoint for scoped protected capture."""
+    listing = hdc_call(hdc, target, "list", "targets", "-v")
+    if hdc_call(hdc, target, "shell", "id -u").strip() != "0":
+        raise CaptureError("Protected-window debug requires an authenticated root HDC endpoint")
+    return [line.split() for line in listing.splitlines()]
+
+
 def capture(args, hdc, target):
     from protected_capture import options, check_window_owner, ProtectedCaptureError, SUPPORTED_EXTENSION_SHA256
     try:
@@ -213,12 +221,7 @@ def capture(args, hdc, target):
     port = available_port()
     video_target = args.video_hdc_target or target
     if protected_options:
-        listing = hdc_call(hdc, target, "list", "targets", "-v")
-        device_rows = [line.split() for line in listing.splitlines()]
-        if not any(len(row) >= 3 and row[0] == target and row[1] == "USB" and row[2] == "Connected" for row in device_rows):
-            raise CaptureError("Protected-window debug currently requires an authorized USB setup endpoint")
-        if hdc_call(hdc, target, "shell", "id -u").strip() != "0":
-            raise CaptureError("Protected-window debug requires the root engineering-device setup shell")
+        device_rows = protected_endpoint_rows(hdc, target)
         if video_target != target:
             address = hdc_call(hdc, target, "shell", "ip -4 -o addr show dev wt0")
             addresses = [word.split('/')[0] for word in address.split() if '/' in word and word[0].isdigit()]

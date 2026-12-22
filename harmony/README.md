@@ -177,7 +177,7 @@ harmirror outer --hdc-target USB_SERIAL --play --duration 180 \
 
 Window IDs change after reboot or window recreation. Supply the owning PID and
 each desired window explicitly (at most 16). The launcher validates ownership
-against WindowManager metadata, requires a root USB setup endpoint, limits the
+against WindowManager metadata, requires an authenticated root HDC endpoint, limits the
 session to the selected windows, pins the tested SDK extension hash, and rejects recording.
 An optional separate video endpoint must be the authenticated althdc endpoint
 on the current NetBird interface. No wildcard/global exemption is offered.

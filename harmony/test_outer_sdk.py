@@ -44,6 +44,19 @@ class Tests(unittest.TestCase):
         self.assertTrue(module.disconnected_device(module.CaptureError("[Fail][E001005] Device not found or connected")))
         self.assertFalse(module.disconnected_device(module.CaptureError("Permission denied")))
 
+    def test_protected_endpoint_accepts_root_tcp_without_usb(self):
+        with patch.object(module, "hdc_call", side_effect=[
+            "100.99.52.94:9711 TCP Connected localhost hdc\n",
+            "0\n",
+        ]):
+            self.assertEqual(module.protected_endpoint_rows("hdc", "100.99.52.94:9711"),
+                             [["100.99.52.94:9711", "TCP", "Connected", "localhost", "hdc"]])
+
+    def test_protected_endpoint_rejects_non_root_transport(self):
+        with patch.object(module, "hdc_call", side_effect=["SERIAL USB Connected localhost hdc\n", "2000\n"]):
+            with self.assertRaises(module.CaptureError):
+                module.protected_endpoint_rows("hdc", "SERIAL")
+
     def test_frame(self):
         data = b"\0\0\0\1\x67abc"
         message = entry("data", field(5, data)) + entry("len", field(1, len(data))) + entry("flags", field(1, 8))
