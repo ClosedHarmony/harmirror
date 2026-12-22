@@ -21,3 +21,11 @@ class Tests(unittest.TestCase):
     def test_wake_lock_is_session_override(self):
         self.assertEqual(power.wake_lock_command(True), "power-shell timeout -o 2147483647")
         self.assertEqual(power.wake_lock_command(False), "power-shell timeout -r")
+
+    def test_wake_lock_stops_its_heartbeat(self):
+        calls = []
+        lock = power.WakeLock(lambda: calls.append(True), interval=0.01)
+        lock.start()
+        lock.close()
+        self.assertTrue(calls)
+        self.assertIsNone(lock.thread)

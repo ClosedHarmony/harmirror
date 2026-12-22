@@ -313,16 +313,29 @@ def launch(args, hdc, target):
         match = re.search(r"Current State:\s*(\w+)", state_dump)
         return match.group(1) if match else None
     def set_wake_lock(enabled):
-        nonlocal wake_lock_active
-        from display_power import wake_lock_command
-        hdc_call(hdc, power_target, "shell", wake_lock_command(enabled), timeout=10)
+        nonlocal wake_lock_active, wake_lock_heartbeat
+        from display_power import WakeLock, wake_lock_command
+        if enabled:
+            hdc_call(hdc, power_target, "shell", wake_lock_command(True), timeout=10)
+            wake_lock_heartbeat = WakeLock(
+                lambda: hdc_call(hdc, power_target, "shell", "power-shell wakeup", timeout=10)
+            )
+            wake_lock_heartbeat.start()
+        else:
+            if wake_lock_heartbeat:
+                wake_lock_heartbeat.close()
+                wake_lock_heartbeat = None
+            hdc_call(hdc, power_target, "shell", wake_lock_command(False), timeout=10)
         wake_lock_active = enabled
     def restore_wake_lock():
-        nonlocal wake_lock_active
+        nonlocal wake_lock_active, wake_lock_heartbeat
         if not wake_lock_active:
             return
         try:
             from display_power import wake_lock_command
+            if wake_lock_heartbeat:
+                wake_lock_heartbeat.close()
+                wake_lock_heartbeat = None
             hdc_call(hdc, power_target, "shell", wake_lock_command(False), timeout=10)
         except Exception:
             pass
@@ -348,6 +361,7 @@ def launch(args, hdc, target):
     unlocker = None
     wake_lock_button = None
     wake_lock_active = False
+    wake_lock_heartbeat = None
     def action_click(op, code):
         control.submit(op, struct.pack("!I", code))
         if op == 7 and code == 1 and unlocker is not None and unlocker.auto:
