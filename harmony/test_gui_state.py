@@ -20,6 +20,12 @@ except ImportError:
 
 @unittest.skipIf(gui is None, "Install harmirror GUI requirements to run Qt tests")
 class Tests(unittest.TestCase):
+    def test_wait_until_unlocked_allows_window_manager_delay(self):
+        states = iter([True, True, False])
+        from unlock_controller import wait_until_unlocked
+        self.assertTrue(wait_until_unlocked(lambda: next(states), timeout=1,
+                                            sleep=lambda _: None))
+
     def test_operation_target_prefers_explicit_remote_endpoint(self):
         self.assertEqual(gui.operation_target(SimpleNamespace(video_hdc_target="netbird:9711"), "usb"), "netbird:9711")
         self.assertEqual(gui.operation_target(SimpleNamespace(video_hdc_target=None), "usb"), "usb")

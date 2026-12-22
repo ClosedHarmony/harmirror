@@ -13,6 +13,15 @@ class UnlockEvents(QObject):
     finished = Signal(str)
 
 
+def wait_until_unlocked(is_locked, timeout=4.0, sleep=time.sleep):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if not is_locked():
+            return True
+        sleep(0.25)
+    return not is_locked()
+
+
 class UnlockController:
     """Reads the Keychain only for the duration of one explicit unlock."""
 
@@ -84,9 +93,9 @@ class UnlockController:
                 self.attempted_lock = True
             steps = unlock.plan(secret, buttons)
             unlock.run_plan(steps, self.control.submit)
-            time.sleep(0.7)
+            unlocked = wait_until_unlocked(self.is_locked)
             self.unlock_events.finished.emit(
-                "设备已解锁" if not self.is_locked() else "已输入 %d 位密码，设备仍处于锁定状态" % len(secret)
+                "设备已解锁" if unlocked else "已输入 %d 位密码，设备仍处于锁定状态" % len(secret)
             )
         except (unlock.UnlockError, keychain.KeychainError) as error:
             self.unlock_events.finished.emit("解锁失败：%s" % error)
