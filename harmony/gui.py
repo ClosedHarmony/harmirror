@@ -312,6 +312,21 @@ def launch(args, hdc, target):
                               'hidumper -s PowerManagerService -a "-s"', timeout=10)
         match = re.search(r"Current State:\s*(\w+)", state_dump)
         return match.group(1) if match else None
+    def set_wake_lock(enabled):
+        nonlocal wake_lock_active
+        from display_power import wake_lock_command
+        hdc_call(hdc, power_target, "shell", wake_lock_command(enabled), timeout=10)
+        wake_lock_active = enabled
+    def restore_wake_lock():
+        nonlocal wake_lock_active
+        if not wake_lock_active:
+            return
+        try:
+            from display_power import wake_lock_command
+            hdc_call(hdc, power_target, "shell", wake_lock_command(False), timeout=10)
+        except Exception:
+            pass
+        wake_lock_active = False
     control = Control(events, args.protected_window_debug, power)
     sink = Sink(events)
     args._gui_sink = sink
@@ -331,6 +346,8 @@ def launch(args, hdc, target):
     power_buttons=[]
     unlock_button = None
     unlocker = None
+    wake_lock_button = None
+    wake_lock_active = False
     def action_click(op, code):
         control.submit(op, struct.pack("!I", code))
         if op == 7 and code == 1 and unlocker is not None and unlocker.auto:
@@ -354,6 +371,19 @@ def launch(args, hdc, target):
     bar.addWidget(text_button)
     layout.addLayout(bar)
     extra_bar=QHBoxLayout()
+    wake_lock_button=QPushButton("唤醒锁定：关")
+    wake_lock_button.setCheckable(True)
+    def toggle_wake_lock(checked):
+        try:
+            set_wake_lock(checked)
+            wake_lock_button.setText("唤醒锁定：开" if checked else "唤醒锁定：关")
+        except Exception as error:
+            wake_lock_button.blockSignals(True)
+            wake_lock_button.setChecked(False)
+            wake_lock_button.blockSignals(False)
+            status.setText("唤醒锁定失败：%s" % error)
+    wake_lock_button.toggled.connect(toggle_wake_lock)
+    extra_bar.addWidget(wake_lock_button)
     paste=QPushButton("粘贴")
     paste.setEnabled(not args.view_only and not args.protected_window_debug)
     paste.clicked.connect(lambda: screen.text(QApplication.clipboard().text()))
@@ -403,6 +433,8 @@ def launch(args, hdc, target):
             button.setEnabled(state.input_enabled)
         for button in power_buttons:
             button.setEnabled(state.power_enabled)
+        if wake_lock_button is not None:
+            wake_lock_button.setEnabled(state.control_ready)
         text_button.setEnabled(state.text_enabled)
         paste.setEnabled(state.text_enabled)
         if unlock_button is not None:
@@ -433,6 +465,7 @@ def launch(args, hdc, target):
     disconnect = QPushButton("断开连接")
     def disconnect_session():
         sink.stop.set()
+        restore_wake_lock()
         state.end()
         apply_state()
         status.setText("已断开 · 点击重新连接可恢复")
@@ -588,6 +621,7 @@ def launch(args, hdc, target):
         state.end()
         apply_state()
         sink.stop_recording()
+        restore_wake_lock()
         control.close()
     events.ended.connect(ended)
     def capture_thread():
@@ -605,6 +639,7 @@ def launch(args, hdc, target):
     def close(event):
         clock.stop()
         sink.stop.set()
+        restore_wake_lock()
         control.close()
         sink.stop_recording()
         event.accept()
@@ -618,6 +653,7 @@ def launch(args, hdc, target):
     result = app.exec()
     signal.signal(signal.SIGTERM,old_term)
     sink.stop.set()
+    restore_wake_lock()
     control.close(wait=True)
     thread.join(timeout=30)
     if thread.is_alive():

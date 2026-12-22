@@ -17,3 +17,7 @@ class Tests(unittest.TestCase):
         self.assertEqual(power.desired_command(2, "Current State: AWAKE"), "power-shell suspend")
         with self.assertRaises(ValueError):
             power.desired_command(3, "Current State: AWAKE")
+
+    def test_wake_lock_is_session_override(self):
+        self.assertEqual(power.wake_lock_command(True), "power-shell timeout -o 2147483647")
+        self.assertEqual(power.wake_lock_command(False), "power-shell timeout -r")
